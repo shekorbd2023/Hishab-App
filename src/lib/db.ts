@@ -51,11 +51,19 @@ async function init() {
   }
   try { await c.execute("PRAGMA foreign_keys = ON"); } catch { /* ignore */ }
   // Migrate older databases BEFORE running the schema (new indexes reference new columns).
+  // One round trip for every table's columns (was one PRAGMA per migration → ~35 round trips per cold start).
+  const have = new Map<string, Set<string>>();
+  try {
+    const r = await c.execute("SELECT m.name t, p.name c FROM sqlite_master m JOIN pragma_table_info(m.name) p WHERE m.type='table'");
+    for (const row of r.rows as unknown as { t: string; c: string }[]) {
+      if (!have.has(row.t)) have.set(row.t, new Set());
+      have.get(row.t)!.add(row.c);
+    }
+  } catch { /* fall through: treat as fresh DB */ }
   for (const [table, col, ddl] of MIGRATIONS) {
-    try {
-      const cols = (await c.execute(`PRAGMA table_info(${table})`)).rows as unknown as { name: string }[];
-      if (cols.length > 0 && !cols.some((x) => x.name === col)) await c.execute(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`);
-    } catch { /* ignore */ }
+    const cols = have.get(table);
+    if (!cols || cols.has(col)) continue; // table not created yet (SCHEMA_SQL makes it complete) or already migrated
+    try { await c.execute(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`); } catch { /* ignore */ }
   }
   await c.executeMultiple(SCHEMA_SQL);
   if (!isBuild) await runDataFixes(c);
@@ -125,6 +133,19 @@ export async function get<T = Row>(sql: string, params: unknown[] = []): Promise
 export async function run(sql: string, params: unknown[] = []): Promise<{ changes: number; lastInsertRowid: number | bigint }> {
   const r = await exec(sql, params);
   return { changes: r.rowsAffected, lastInsertRowid: r.lastInsertRowid ?? 0 };
+}
+
+/** True while running inside tx() (queries there share one transaction and must run one after another). */
+export function inTx(): boolean { return !!txStore.getStore(); }
+
+/**
+ * Run independent reads at the same time instead of one after another (each query is a network
+ * round trip to the database, so this is the main speed lever). Inside tx() they run sequentially.
+ *   const [a, b] = await par(() => all(...), () => get(...));
+ */
+export async function par<T extends readonly (() => Promise<unknown>)[]>(...fns: T): Promise<{ -readonly [K in keyof T]: Awaited<ReturnType<T[K]>> }> {
+  if (txStore.getStore()) { const out: unknown[] = []; for (const f of fns) out.push(await f()); return out as never; }
+  return Promise.all(fns.map((f) => f())) as never;
 }
 
 /** Runs many statements atomically in ONE round trip (fast over the network). Not for use inside tx(). */

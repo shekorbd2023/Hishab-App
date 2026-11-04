@@ -1,6 +1,6 @@
 // Server-side loaders for the printable documents (invoice preview, money receipt) and the
 // payment screens. Shared by /doc/[id], /receipt/[id], /payment-in and /payment-out.
-import { all, get } from "@/lib/db";
+import { all, get, par } from "@/lib/db";
 import { docPaid, partyBalances, partyLedger } from "@/lib/domain";
 import { getSettings, type BizSettings } from "@/lib/settings";
 import type { Letterhead, InvoiceData, InvoiceLine } from "@/components/InvoiceDocument";
@@ -47,8 +47,7 @@ function prefixFor(s: BizSettings, kind: string): string {
 }
 
 /** Balance of a party just before and right after one ledger entry (doc or payment). */
-async function balanceAround(bid: string, partyId: string, key: string, relatedKeys: string[] = []): Promise<{ before: number; after: number } | null> {
-  const rows = (await partyLedger(bid, partyId));
+function balanceAround(rows: Awaited<ReturnType<typeof partyLedger>>, key: string, relatedKeys: string[] = []): { before: number; after: number } | null {
   const idx = rows.findIndex((r) => r.key === key);
   if (idx < 0) return null;
   const keys = new Set([key, ...relatedKeys]);
@@ -68,13 +67,19 @@ export async function loadInvoice(bid: string, id: string): Promise<{ data: Invo
     }>("SELECT * FROM documents WHERE id = ? AND business_id = ?", [id, bid]));
   if (!d) return null;
   const s = (await getSettings(bid));
-  const letterhead = (await loadLetterhead(bid, s));
-  const party = d.party_id
-    ? (await get<{ name: string; phone: string | null; address: string | null; email: string | null; vat: string | null }>("SELECT name, phone, address, email, vat FROM parties WHERE id = ?", [d.party_id]))
-    : null;
-  const rows = (await all<{ name: string; qty: number; rate: number; discount_type: string; discount_value: number; tax_rate: number; amount: number; unit: string | null }>(
-      "SELECT name, qty, rate, discount_type, discount_value, tax_rate, amount, unit FROM doc_items WHERE document_id = ? ORDER BY rowid", [id]
-    ));
+  const showBal = s.show_party_balance && d.party_id && d.kind !== "quotation";
+  const [letterhead, party, rows, received, account, payRows, ledger] = await par(
+    () => loadLetterhead(bid, s),
+    () => d.party_id
+      ? get<{ name: string; phone: string | null; address: string | null; email: string | null; vat: string | null }>("SELECT name, phone, address, email, vat FROM parties WHERE id = ?", [d.party_id])
+      : Promise.resolve(null),
+    () => all<{ name: string; qty: number; rate: number; discount_type: string; discount_value: number; tax_rate: number; amount: number; unit: string | null }>(
+      "SELECT name, qty, rate, discount_type, discount_value, tax_rate, amount, unit FROM doc_items WHERE document_id = ? ORDER BY rowid", [id]),
+    () => (d.kind === "quotation" ? Promise.resolve(0) : docPaid(id)),
+    () => (d.account_id ? get<{ name: string }>("SELECT name FROM accounts WHERE id = ?", [d.account_id]) : Promise.resolve(null)),
+    () => (showBal ? all<{ id: string }>("SELECT id FROM payments WHERE document_id = ?", [id]) : Promise.resolve([] as { id: string }[])),
+    () => (showBal ? partyLedger(bid, d.party_id!) : Promise.resolve(null)),
+  );
   const lines: InvoiceLine[] = rows.map((r) => {
     const base = r.qty * r.rate;
     const disc = r.discount_type === "percent" ? (base * (r.discount_value || 0)) / 100 : r.discount_value || 0;
@@ -86,14 +91,12 @@ export async function loadInvoice(bid: string, id: string): Promise<{ data: Invo
   let charges: { title: string; amount: number }[] = [];
   try { charges = d.charges ? (JSON.parse(d.charges) as { title: string; amount: number }[]).filter((c) => c && c.title && Number(c.amount)) : []; } catch { charges = []; }
   const subTotal = lines.reduce((a, l) => a + l.amount, 0);
-  const received = d.kind === "quotation" ? 0 : (await docPaid(id));
-  const account = d.account_id ? (await get<{ name: string }>("SELECT name FROM accounts WHERE id = ?", [d.account_id])) : null;
 
   let prevBalance: number | null = null;
   let currentBalance: number | null = null;
-  if (s.show_party_balance && d.party_id && d.kind !== "quotation") {
-    const pays = (await all<{ id: string }>("SELECT id FROM payments WHERE document_id = ?", [id])).map((p) => "p" + p.id);
-    const b = (await balanceAround(bid, d.party_id, "d" + id, pays));
+  if (showBal && d.party_id) {
+    const pays = payRows.map((p) => "p" + p.id);
+    const b = balanceAround(ledger || [], "d" + id, pays);
     if (b) { prevBalance = b.before; currentBalance = b.after; }
     else { currentBalance = (await partyBalances(bid))[d.party_id] ?? 0; }
   }
@@ -134,7 +137,7 @@ export async function loadReceipt(bid: string, id: string): Promise<{ data: Rece
   const doc = p.document_id ? (await get<{ kind: string; number: number }>("SELECT kind, number FROM documents WHERE id = ?", [p.document_id])) : null;
   let before: number | null = null, after: number | null = null;
   if (s.show_party_balance && p.party_id) {
-    const b = (await balanceAround(bid, p.party_id, "p" + p.id));
+    const b = balanceAround(await partyLedger(bid, p.party_id), "p" + p.id);
     if (b) { before = b.before; after = b.after; }
   }
   const data: ReceiptData = {

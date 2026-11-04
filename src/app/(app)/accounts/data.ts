@@ -1,4 +1,4 @@
-import { all } from "@/lib/db";
+import { all, par } from "@/lib/db";
 import { accountBalances } from "@/lib/domain";
 
 export type AcctRow = {
@@ -7,9 +7,10 @@ export type AcctRow = {
 };
 
 export async function loadAccounts(bid: string): Promise<AcctRow[]> {
-  const bal = (await accountBalances(bid));
-  return (await all<Omit<AcctRow, "balance">>(
-      "SELECT id, name, type, opening_balance, bank_name, holder, account_no, created_at FROM accounts WHERE business_id = ? ORDER BY created_at, name",
-      [bid]
-    )).map((a) => ({ ...a, balance: Math.round((bal[a.id] || 0) * 100) / 100 }));
+  const [bal, rows] = await par(
+    () => accountBalances(bid),
+    () => all<Omit<AcctRow, "balance">>(
+      "SELECT id, name, type, opening_balance, bank_name, holder, account_no, created_at FROM accounts WHERE business_id = ? ORDER BY created_at, name", [bid]),
+  );
+  return rows.map((a) => ({ ...a, balance: Math.round((bal[a.id] || 0) * 100) / 100 }));
 }

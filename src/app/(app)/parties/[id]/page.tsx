@@ -1,6 +1,6 @@
 import { redirect, notFound } from "next/navigation";
 import { requireCtx } from "@/lib/auth";
-import { all, get } from "@/lib/db";
+import { all, get, par } from "@/lib/db";
 import { partyBalances, partyLedger } from "@/lib/domain";
 import PartyDetail from "./PartyDetail";
 
@@ -18,18 +18,20 @@ export default async function PartyPage({ params }: { params: Promise<{ id: stri
     }>("SELECT id, name, phone, address, type, category, opening_balance, as_of_date, email, vat, photo FROM parties WHERE id=? AND business_id=?", [id, bid]));
   if (!party) notFound();
 
-  const balances = (await partyBalances(bid));
-  const ledger = (await partyLedger(bid, id)).reverse(); // newest first, like Karbar
-  const accounts = (await all<{ id: string; name: string; type: string }>("SELECT id, name, type FROM accounts WHERE business_id=? ORDER BY created_at", [bid]));
-  const parties = (await all<{ id: string; name: string; phone: string | null }>("SELECT id, name, phone FROM parties WHERE business_id=? ORDER BY name COLLATE NOCASE", [bid]))
-    .map((p) => ({ ...p, balance: Math.round((balances[p.id] ?? 0) * 100) / 100 }));
-  const cats = (await all<{ name: string }>(
+  const [balances, ledgerRows, accounts, partyRows, catRows, counterRows] = await par(
+    () => partyBalances(bid),
+    () => partyLedger(bid, id),
+    () => all<{ id: string; name: string; type: string }>("SELECT id, name, type FROM accounts WHERE business_id=? ORDER BY created_at", [bid]),
+    () => all<{ id: string; name: string; phone: string | null }>("SELECT id, name, phone FROM parties WHERE business_id=? ORDER BY name COLLATE NOCASE", [bid]),
+    () => all<{ name: string }>(
       `SELECT name FROM categories WHERE business_id=? AND kind='party' UNION SELECT category AS name FROM parties WHERE business_id=? AND category IS NOT NULL AND category != ''`,
-      [bid, bid]
-    )).map((r) => r.name);
-  const counters = Object.fromEntries(
-    (await all<{ kind: string; value: number }>("SELECT kind, value FROM counters WHERE business_id=?", [bid])).map((c) => [c.kind, c.value])
+      [bid, bid]),
+    () => all<{ kind: string; value: number }>("SELECT kind, value FROM counters WHERE business_id=?", [bid]),
   );
+  const ledger = ledgerRows.reverse(); // newest first, like Karbar
+  const parties = partyRows.map((p) => ({ ...p, balance: Math.round((balances[p.id] ?? 0) * 100) / 100 }));
+  const cats = catRows.map((r) => r.name);
+  const counters = Object.fromEntries(counterRows.map((c) => [c.kind, c.value]));
 
   return (
     <PartyDetail

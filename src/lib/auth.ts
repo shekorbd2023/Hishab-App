@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { cookies } from "next/headers";
 import { randomBytes } from "node:crypto";
 import { all, get, run } from "./db";
@@ -27,18 +28,18 @@ export async function createSession(userId: string): Promise<string> {
   return token;
 }
 
-export async function getCurrentUser(): Promise<User | null> {
+/** The signed-in user. Memoised per request (layout + page + helpers share one lookup) and one query. */
+export const getCurrentUser = cache(async (): Promise<User | null> => {
   const jar = await cookies();
   const token = jar.get(SESSION_COOKIE)?.value;
   if (!token) return null;
-  const s = (await get<{ user_id: string; expires_at: string }>(
-      "SELECT user_id, expires_at FROM sessions WHERE token = ?",
-      [token]
-    ));
-  if (!s || new Date(s.expires_at) < new Date()) return null;
-  const u = (await get<User>("SELECT id, email, name FROM users WHERE id = ?", [s.user_id]));
-  return u ?? null;
-}
+  const u = await get<User & { expires_at: string }>(
+    "SELECT u.id, u.email, u.name, s.expires_at FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?",
+    [token]
+  );
+  if (!u || new Date(u.expires_at) < new Date()) return null;
+  return { id: u.id, email: u.email, name: u.name };
+});
 
 export async function destroySession(): Promise<void> {
   const jar = await cookies();
@@ -46,7 +47,7 @@ export async function destroySession(): Promise<void> {
   if (token) (await run("DELETE FROM sessions WHERE token = ?", [token]));
 }
 
-export async function businessesForUser(userId: string): Promise<(Business & { role: string })[]> {
+export const businessesForUser = cache(async (userId: string): Promise<(Business & { role: string })[]> => {
   return all<Business & { role: string }>(
     `SELECT b.*, m.role FROM businesses b
      JOIN business_members m ON m.business_id = b.id
@@ -54,7 +55,7 @@ export async function businessesForUser(userId: string): Promise<(Business & { r
      ORDER BY b.created_at ASC`,
     [userId]
   );
-}
+});
 
 export async function getActiveBusiness(
   userId: string
@@ -70,13 +71,13 @@ export async function getActiveBusiness(
 
 export type Ctx = { user: User; business: Business; role: string };
 
-export async function requireCtx(): Promise<Ctx | null> {
+export const requireCtx = cache(async (): Promise<Ctx | null> => {
   const user = await getCurrentUser();
   if (!user) return null;
   const ab = await getActiveBusiness(user.id);
   if (!ab) return null;
   return { user, business: ab.business, role: ab.role };
-}
+});
 
 export async function getMember(businessId: string, userId: string): Promise<Member | undefined> {
   return get<Member>(

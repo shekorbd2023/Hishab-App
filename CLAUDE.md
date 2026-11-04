@@ -13,6 +13,10 @@ sales/purchase, POS, accounts, expenses, reports). Bilingual EN/BN, BDT (`Tk.`).
   inside tx to the transaction; nested tx joins; write txs are queued per process and retried on SQLITE_BUSY).
   `batchWrite([...])` = many statements atomically in one round trip (restore uses it).
   NEVER call a DB helper inside `.forEach/.some/.every/.filter` — use for…of or Promise.all.
+- SPEED: every query is a network round trip to Turso, so independent reads must run together:
+  `const [a, b] = await par(() => all(...), () => get(...))` (`par` in db.ts; sequential inside tx).
+  `requireCtx` / `getCurrentUser` / `businessesForUser` are React `cache()`d (one lookup per request).
+  Route `loading.tsx` files (app, parties, accounts) show a skeleton instantly on every click.
 - Styling: Tailwind CSS v4 (`@tailwindcss/postcss`). Theme via CSS variables +
   `data-theme` on `<html>`.
 - Auth: email/password, scrypt hash, `sessions` table, `hishab_session` cookie.

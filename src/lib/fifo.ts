@@ -17,7 +17,7 @@
 //    purchase price. Either way they are reported as "short".
 //  • Every sale remembers WHERE its cost came from (opening stock, which purchase bill, …) so
 //    the invoice profit panel can explain a surprising cost.
-import { all } from "./db";
+import { all, par } from "./db";
 
 const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 const EPS = 1e-9;
@@ -60,24 +60,26 @@ type DocLine = {
 
 /** Run FIFO over the whole history of a business. Returns one row per sales / sales-return line. */
 export async function fifoSales(bid: string): Promise<{ lines: SaleLine[]; onHand: Record<string, { qty: number; value: number }> }> {
-  const items = await all<{ id: string; opening_stock: number; purchase_price: number; created_at: string; type: string }>(
-    "SELECT id, opening_stock, purchase_price, created_at, type FROM items WHERE business_id=?", [bid]);
-  const lines = await all<DocLine>(
-    `SELECT di.id, di.item_id, di.qty, di.amount, di.tax_rate, d.id doc_id, d.kind, d.number, d.date, d.created_at,
+  const [items, lines, adjs, sums] = await par(
+    () => all<{ id: string; opening_stock: number; purchase_price: number; created_at: string; type: string }>(
+      "SELECT id, opening_stock, purchase_price, created_at, type FROM items WHERE business_id=?", [bid]),
+    () => all<DocLine>(
+      `SELECT di.id, di.item_id, di.qty, di.amount, di.tax_rate, d.id doc_id, d.kind, d.number, d.date, d.created_at,
             d.doc_discount, d.charges, d.source_id, p.name pname
        FROM doc_items di JOIN documents d ON d.id=di.document_id LEFT JOIN parties p ON p.id=d.party_id
       WHERE d.business_id=? AND di.item_id IS NOT NULL
-        AND d.kind IN ('sales_invoice','purchase_bill','sales_return','purchase_return')`, [bid]);
-  const adjs = await all<{ id: string; item_id: string; qty_delta: number; date: string; created_at: string }>(
-    "SELECT id, item_id, qty_delta, date, created_at FROM stock_adjustments WHERE business_id=?", [bid]);
+        AND d.kind IN ('sales_invoice','purchase_bill','sales_return','purchase_return')`, [bid]),
+    () => all<{ id: string; item_id: string; qty_delta: number; date: string; created_at: string }>(
+      "SELECT id, item_id, qty_delta, date, created_at FROM stock_adjustments WHERE business_id=?", [bid]),
+    () => all<{ document_id: string; s: number }>(
+      `SELECT di.document_id, COALESCE(SUM(di.amount),0) s FROM doc_items di JOIN documents d ON d.id=di.document_id
+      WHERE d.business_id=? AND d.kind IN ('sales_invoice','purchase_bill','sales_return','purchase_return') GROUP BY di.document_id`, [bid]),
+  );
 
   // Bill-level discount / charges are shared out over ALL of the document's lines by amount
   // (lines not linked to an item take their share too — same rule as docProfits below).
   const docSum: Record<string, number> = {};
-  for (const r of await all<{ document_id: string; s: number }>(
-    `SELECT di.document_id, COALESCE(SUM(di.amount),0) s FROM doc_items di JOIN documents d ON d.id=di.document_id
-      WHERE d.business_id=? AND d.kind IN ('sales_invoice','purchase_bill','sales_return','purchase_return') GROUP BY di.document_id`, [bid]))
-    docSum[r.document_id] = r.s;
+  for (const r of sums) docSum[r.document_id] = r.s;
   const chargesOf = (s: string | null) => {
     try { return (JSON.parse(s || "[]") as { amount?: number }[]).reduce((a, c) => a + (Number(c.amount) || 0), 0); } catch { return 0; }
   };
@@ -225,8 +227,8 @@ export type DocProfit = { docId: string; number: number; kind: string; date: str
  * product by product. Lines without a linked item have no cost (counted in `unlinked`).
  */
 export async function docProfits(bid: string, opts: { from?: string; to?: string; docId?: string; partyId?: string } = {}): Promise<DocProfit[]> {
-  const { lines: fifo } = await fifoSales(bid);
-  const byLine = new Map(fifo.map((l) => [l.lineId, l]));
+  const fifoP = fifoSales(bid);
+  fifoP.catch(() => {}); // awaited below, after the invoice rows query is started too
   const where = ["d.business_id=?", "d.kind IN ('sales_invoice','sales_return')"];
   const params: unknown[] = [bid];
   if (opts.docId) { where.push("d.id=?"); params.push(opts.docId); }
@@ -238,6 +240,8 @@ export async function docProfits(bid: string, opts: { from?: string; to?: string
             (SELECT COALESCE(SUM(amount),0) FROM doc_items WHERE document_id=d.id) line_sum
        FROM documents d LEFT JOIN parties p ON p.id=d.party_id LEFT JOIN doc_items di ON di.document_id=d.id
       WHERE ${where.join(" AND ")} ORDER BY d.date DESC, d.created_at DESC, di.rowid`, params);
+  const { lines: fifo } = await fifoP;
+  const byLine = new Map(fifo.map((l) => [l.lineId, l]));
   const out = new Map<string, DocProfit>();
   for (const r of rows) {
     let d = out.get(r.doc_id);

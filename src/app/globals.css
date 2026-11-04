@@ -904,3 +904,20 @@ html[data-splash="seen"] .hs-splash { display: none; }
 .ins-track > div { height: 100%; background: var(--brand); border-radius: 4px; }
 /* === end Insights === */
 .de-amtin > .input { text-align: right; font-weight: 600; padding-right: 2.3rem; }
+
+/* ---- Page loading skeleton (route loading.tsx) ---------------------------- */
+.pl-wrap { position: relative; padding: 1rem 0; animation: pl-in .15s ease-out; }
+.pl-pane { padding: 1rem; }
+.pl-bar { position: fixed; top: 0; left: 0; height: 3px; width: 100%; z-index: 9999; overflow: hidden; background: transparent; }
+.pl-bar::after { content: ""; position: absolute; inset: 0; width: 40%; background: var(--brand); animation: pl-run 1s ease-in-out infinite; }
+.pl-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; }
+.pl-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .75rem; margin-bottom: 1rem; }
+.pl-tile { height: 78px; border-radius: 12px; }
+.pl-card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: .5rem 1rem; }
+.pl-row { display: flex; justify-content: space-between; gap: 1rem; padding: .8rem 0; border-bottom: 1px solid var(--border); }
+.pl-row:last-child { border-bottom: 0; }
+.pl-sk { display: inline-block; height: 14px; border-radius: 6px; background: linear-gradient(90deg, var(--border) 25%, color-mix(in srgb, var(--border) 45%, transparent) 50%, var(--border) 75%); background-size: 200% 100%; animation: pl-shimmer 1.1s linear infinite; }
+@keyframes pl-shimmer { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+@keyframes pl-run { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+@keyframes pl-in { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .pl-sk, .pl-bar::after { animation: none; } }
