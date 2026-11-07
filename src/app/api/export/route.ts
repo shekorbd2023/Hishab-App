@@ -6,7 +6,7 @@ import { partyBalances, accountBalances, itemStocks, sumDocuments, sumExpenses, 
 
 const TABLES = [
   "parties", "items", "accounts", "documents", "doc_items", "payments",
-  "expenses", "incomes", "transfers", "account_adjustments", "stock_adjustments",
+  "expenses", "incomes", "transfers", "account_adjustments", "stock_adjustments", "investors", "investments", "investment_moves",
   "reminders", "categories", "units", "audit_log", "counters",
 ];
 

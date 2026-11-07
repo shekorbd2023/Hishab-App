@@ -239,7 +239,11 @@ a { color: inherit; }
 @keyframes splashOut { to { opacity: 0; visibility: hidden; } }
 
 /* ---------- Print ---------- */
+.print-only { display: none; }
 @media print {
+  .print-only { display: block !important; }
+  .inv-detail .card { border: 1px solid #ccc !important; box-shadow: none !important; }
+  .hs-bnav { display: none !important; }
   aside, header, .no-print { display: none !important; }
   main { padding: 0 !important; margin: 0 !important; }
   .print-area { border: none !important; box-shadow: none !important; max-width: 100% !important; margin: 0 !important; }

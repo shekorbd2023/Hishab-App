@@ -47,7 +47,7 @@ export async function receivablePayableTotals(businessId: string): Promise<{ rec
 export async function accountBalances(businessId: string): Promise<Record<string, number>> {
   const bal: Record<string, number> = {};
   const B = [businessId];
-  const [accts, pay, exp, inc, tOut, tIn, adj] = await par(
+  const [accts, pay, exp, inc, tOut, tIn, adj, inv] = await par(
     () => all<{ id: string; opening_balance: number }>("SELECT id, opening_balance FROM accounts WHERE business_id = ?", B),
     () => all<{ account_id: string; kind: string; s: number }>(
       "SELECT account_id, kind, SUM(amount) s FROM payments WHERE business_id = ? AND account_id IS NOT NULL GROUP BY account_id, kind", B),
@@ -56,6 +56,7 @@ export async function accountBalances(businessId: string): Promise<Record<string
     () => all<{ from_account_id: string; s: number }>("SELECT from_account_id, SUM(amount) s FROM transfers WHERE business_id = ? AND from_account_id IS NOT NULL GROUP BY from_account_id", B),
     () => all<{ to_account_id: string; s: number }>("SELECT to_account_id, SUM(amount) s FROM transfers WHERE business_id = ? AND to_account_id IS NOT NULL GROUP BY to_account_id", B),
     () => all<{ account_id: string; kind: string; s: number }>("SELECT account_id, kind, SUM(amount) s FROM account_adjustments WHERE business_id = ? GROUP BY account_id, kind", B),
+    () => all<{ account_id: string; kind: string; s: number }>("SELECT account_id, kind, SUM(amount) s FROM investment_moves WHERE business_id = ? AND account_id IS NOT NULL GROUP BY account_id, kind", B),
   );
   for (const a of accts) bal[a.id] = a.opening_balance || 0;
   for (const p of pay) {
@@ -68,6 +69,8 @@ export async function accountBalances(businessId: string): Promise<Record<string
   for (const t of tOut) if (bal[t.from_account_id] !== undefined) bal[t.from_account_id] -= t.s;
   for (const t of tIn) if (bal[t.to_account_id] !== undefined) bal[t.to_account_id] += t.s;
   for (const a of adj) if (bal[a.account_id] !== undefined) bal[a.account_id] += a.kind === "add" ? a.s : -a.s;
+  // investor money: received capital in, profit paid and principal returned out (rollovers are book-only)
+  for (const m of inv) if (bal[m.account_id] !== undefined) bal[m.account_id] += m.kind === "capital_in" ? m.s : m.kind === "profit_paid" || m.kind === "principal_return" ? -m.s : 0;
   return bal;
 }
 
@@ -182,7 +185,17 @@ export async function accountLedger(businessId: string, accountId: string): Prom
   const q4 = all<{ id: string; kind: string; amount: number; date: string; created_at: string; note: string | null }>(
       "SELECT id, kind, amount, date, created_at, note FROM account_adjustments WHERE business_id=? AND account_id=?", [businessId, accountId]);
   q4.catch(() => {}); // handled where awaited below
+  const q5 = all<{ id: string; kind: string; amount: number; date: string; created_at: string; note: string | null; investment_id: string; number: number; vname: string }>(
+      `SELECT m.id, m.kind, m.amount, m.date, m.created_at, m.note, m.investment_id, i.number, v.name vname FROM investment_moves m
+     JOIN investments i ON i.id=m.investment_id JOIN investors v ON v.id=i.investor_id WHERE m.business_id=? AND m.account_id=?`, [businessId, accountId]);
+  q5.catch(() => {}); // handled where awaited below
   const rows: Omit<LedgerRow, "balance">[] = [];
+  for (const m of (await q5)) {
+    const inn = m.kind === "capital_in";
+    if (!inn && m.kind !== "profit_paid" && m.kind !== "principal_return") continue;
+    const label = inn ? `Investment #${m.number}` : m.kind === "profit_paid" ? `Investor Profit #${m.number}` : `Investment Return #${m.number}`;
+    rows.push({ key: "v" + m.id, date: m.date, created: m.created_at, type: "investment", label, party: m.vname, amount: m.amount, delta: inn ? m.amount : -m.amount, remarks: m.note, ref: m.investment_id, refKind: "investment" });
+  }
   for (const p of (await q0)) {
     const label = p.dkind ? docLabel(p.dkind, p.dnum ?? "") : `${p.kind === "in" ? "Payment In" : "Payment Out"} #${p.number}`;
     rows.push({ key: "p" + p.id, date: p.date, created: p.created_at, type: p.dkind || (p.kind === "in" ? "payment_in" : "payment_out"), label, party: p.pname, amount: p.amount, delta: p.kind === "in" ? p.amount : -p.amount, remarks: p.note, ref: p.document_id || p.id, refKind: p.document_id ? "doc" : "payment" });

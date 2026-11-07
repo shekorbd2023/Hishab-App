@@ -63,6 +63,56 @@ CREATE TABLE IF NOT EXISTS notify_log (
   created_at TEXT NOT NULL
 );
 
+-- Investors: fixed-amount, fixed-tenure investments that earn a fixed % of NET PROFIT
+CREATE TABLE IF NOT EXISTS investors (
+  id TEXT PRIMARY KEY,
+  business_id TEXT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  phone TEXT,
+  email TEXT,
+  address TEXT,
+  notes TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS investments (
+  id TEXT PRIMARY KEY,
+  business_id TEXT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  investor_id TEXT NOT NULL REFERENCES investors(id) ON DELETE CASCADE,
+  number INTEGER NOT NULL,
+  amount REAL NOT NULL,                 -- principal at start (incl. amount rolled over from a previous term)
+  start_date TEXT NOT NULL,
+  end_date TEXT NOT NULL,               -- tenure end (inclusive)
+  share_pct REAL NOT NULL,              -- % of the business's NET PROFIT this investor earns
+  status TEXT NOT NULL DEFAULT 'active',-- active | closed (principal paid back) | rolled (moved into a new term)
+  rolled_from_id TEXT,                  -- previous term this one continues
+  note TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  closed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_investments_biz ON investments(business_id, investor_id);
+
+-- Every money movement of an investment. account_id set = real cash through that account
+-- (counts in account balances); NULL = book entry only (rollover / reinvested profit).
+CREATE TABLE IF NOT EXISTS investment_moves (
+  id TEXT PRIMARY KEY,
+  business_id TEXT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  investment_id TEXT NOT NULL REFERENCES investments(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,                   -- capital_in | rollover_in | profit_paid | profit_reinvested | principal_return | rollover_out
+  amount REAL NOT NULL,
+  date TEXT NOT NULL,
+  account_id TEXT,
+  period_from TEXT,                     -- profit moves: the period whose net profit was shared
+  period_to TEXT,
+  net_profit REAL,
+  share_pct REAL,
+  note TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_invmoves_biz ON investment_moves(business_id, investment_id);
+
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   email TEXT UNIQUE NOT NULL,

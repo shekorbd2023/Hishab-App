@@ -42,6 +42,7 @@ const SECTIONS: { title: string; items: NavEntry[] }[] = [
       { href: "/expense", label: "expense", icon: "wallet" },
       { href: "/income", label: "other_income", icon: "income" },
       { href: "/accounts", label: "manage_accounts", icon: "bank" },
+      { href: "/investors", label: "investors", icon: "users" },
     ],
   },
   {
@@ -168,7 +169,7 @@ export default function AppShell({
           {SECTIONS.map((s) => (
             <div key={s.title} className="hs-sec">
               <div className="hs-sec-title">{mini ? <span className="hs-sec-rule" /> : t(s.title)}</div>
-              {s.items.map((n) => {
+              {s.items.filter((n) => !("href" in n && n.href === "/investors" && role === "Staff")).map((n) => {
                 if (!isGroup(n)) {
                   return (
                     <Link key={n.href} href={n.href} className={`hs-item ${leafActive(pathname, n) ? "on" : ""}`} title={mini ? t(n.label) : undefined}>

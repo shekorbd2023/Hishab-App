@@ -38,6 +38,10 @@ sales/purchase, POS, accounts, expenses, reports). Bilingual EN/BN, BDT (`Tk.`).
   - Item stock = opening + purchases + salesReturns − sales − purchaseReturns.
   - Cost of goods = FIFO (`src/lib/fifo.ts`, replays all stock moves; landed purchase cost incl. bill discount/charges).
     Used by the P&L (default method) and the "Item Wise Profit (FIFO)" report.
+  - Investors (`src/lib/investors.ts`, `/investors`): fixed amount + tenure + % of NET PROFIT (P&L, FIFO).
+    Earned = % × net profit of the active days; due = earned − paid − reinvested; loss → 0 share.
+    Cash moves (`investment_moves.account_id` set: capital_in +, profit_paid −, principal_return −) count in
+    account balances/ledgers; rollovers & reinvested profit are book-only. Investor money is capital, never P&L.
 - All documents (sales invoice, purchase bill, quotation, sales/purchase return) share
   the `documents` + `doc_items` tables, keyed by `kind`.
 - Doc numbers come from the `counters` table (per business, per kind).

@@ -23,6 +23,7 @@ function hrefOf(r: Row): string | null {
   if (r.refKind === "payment") return `/receipt/${r.ref}`;
   if (r.refKind === "expense") return "/expense";
   if (r.refKind === "income") return "/income";
+  if (r.refKind === "investment") return `/investors/i/${r.ref}`;
   return null;
 }
 

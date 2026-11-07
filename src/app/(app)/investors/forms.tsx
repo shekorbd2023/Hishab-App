@@ -1,0 +1,328 @@
+"use client";
+// Shared modals for the Investors screens.
+import { useEffect, useMemo, useState } from "react";
+import { Modal, post } from "@/components/ui";
+import { tk, fmtDate } from "@/lib/format";
+
+export type Ref = { id: string; name: string };
+export type InvestorRow = { id: string; name: string; phone: string | null; email: string | null; address: string | null; notes: string | null };
+export type Inv = {
+  id: string; investor_id: string; investor: string; number: number; amount: number; start_date: string; end_date: string; share_pct: number;
+  status: string; rolled_from_id: string | null; note: string | null; principal: number; profitPaid: number; profitReinvested: number;
+  earned: number; due: number; daysLeft: number; matured: boolean; phase: "active" | "matured" | "closed" | "rolled";
+};
+
+const today = () => new Date(Date.now() + 6 * 3600 * 1000).toISOString().slice(0, 10);
+export function addMonths(iso: string, months: number): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  const t = new Date(Date.UTC(y, m - 1 + months, d));
+  t.setUTCDate(t.getUTCDate() - 1);
+  return t.toISOString().slice(0, 10);
+}
+export function tenureText(a: string, b: string) {
+  const days = Math.round((Date.parse(b) - Date.parse(a)) / 86400000) + 1;
+  const months = Math.round(days / 30.44);
+  return months >= 1 ? `${months} month${months === 1 ? "" : "s"}` : `${days} days`;
+}
+const F = ({ label, children, hint }: { label: string; children: React.ReactNode; hint?: string }) => (
+  <div><label className="label">{label}</label>{children}{hint && <div className="sub" style={{ fontSize: ".74rem", marginTop: ".2rem" }}>{hint}</div>}</div>
+);
+const Foot = ({ busy, onClose, onSave, label = "Save" }: { busy: boolean; onClose: () => void; onSave: () => void; label?: string }) => (
+  <div style={{ display: "flex", gap: ".5rem", justifyContent: "flex-end", marginTop: ".4rem" }}>
+    <button className="btn" onClick={onClose}>Cancel</button>
+    <button className="btn btn-primary" disabled={busy} onClick={onSave}>{busy ? "Saving…" : label}</button>
+  </div>
+);
+const err = (e: string | undefined) => e && <div style={{ color: "var(--red)", fontSize: ".85rem" }}>{e}</div>;
+
+export function InvestorForm({ initial, onClose, onSaved }: { initial?: InvestorRow; onClose: () => void; onSaved: (id: string) => void }) {
+  const [f, setF] = useState({ name: initial?.name || "", phone: initial?.phone || "", email: initial?.email || "", address: initial?.address || "", notes: initial?.notes || "" });
+  const [busy, setBusy] = useState(false), [e, setE] = useState<string>();
+  const set = (k: keyof typeof f) => (ev: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setF({ ...f, [k]: ev.target.value });
+  async function save() {
+    setBusy(true); setE(undefined);
+    const { ok, data } = await post<{ id: string }>("/api/investors", { op: "save_investor", id: initial?.id, ...f });
+    setBusy(false);
+    if (ok) onSaved(data.id); else setE(data.error);
+  }
+  return (
+    <Modal title={initial ? "Edit Investor" : "Add Investor · বিনিয়োগকারী"} onClose={onClose}>
+      <div style={{ display: "grid", gap: ".6rem" }}>
+        <F label="Name *"><input className="input" value={f.name} onChange={set("name")} autoFocus /></F>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: ".6rem" }}>
+          <F label="Phone"><input className="input" value={f.phone} onChange={set("phone")} inputMode="tel" /></F>
+          <F label="Email"><input className="input" value={f.email} onChange={set("email")} type="email" /></F>
+        </div>
+        <F label="Address"><input className="input" value={f.address} onChange={set("address")} /></F>
+        <F label="Notes"><textarea className="input" rows={2} value={f.notes} onChange={set("notes")} /></F>
+        {err(e)}
+        <Foot busy={busy} onClose={onClose} onSave={save} />
+      </div>
+    </Modal>
+  );
+}
+
+const TENURES = [3, 6, 12, 24, 36];
+
+export function InvestmentForm({ investors, accounts, investorId, onClose, onSaved, onNewInvestor }: {
+  investors: Ref[]; accounts: Ref[]; investorId?: string; onClose: () => void; onSaved: () => void; onNewInvestor?: () => void;
+}) {
+  const [f, setF] = useState({ investorId: investorId || investors[0]?.id || "", amount: "", startDate: today(), months: 12, endDate: addMonths(today(), 12), sharePct: "", accountId: accounts[0]?.id || "", note: "" });
+  const [busy, setBusy] = useState(false), [e, setE] = useState<string>();
+  const setMonths = (m: number) => setF((o) => ({ ...o, months: m, endDate: m ? addMonths(o.startDate, m) : o.endDate }));
+  async function save() {
+    setBusy(true); setE(undefined);
+    const { ok, data } = await post("/api/investors", { op: "create_investment", ...f, months: undefined });
+    setBusy(false);
+    if (ok) onSaved(); else setE(data.error);
+  }
+  const amt = Number(f.amount) || 0, pct = Number(f.sharePct) || 0;
+  return (
+    <Modal title="New Investment · নতুন বিনিয়োগ" onClose={onClose} width={560}>
+      <div style={{ display: "grid", gap: ".65rem" }}>
+        <F label="Investor *">
+          <div style={{ display: "flex", gap: ".4rem" }}>
+            <select className="input" value={f.investorId} onChange={(ev) => setF({ ...f, investorId: ev.target.value })}>
+              {investors.length === 0 && <option value="">Add an investor first</option>}
+              {investors.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+            </select>
+            {onNewInvestor && <button className="btn" type="button" onClick={onNewInvestor}>+ New</button>}
+          </div>
+        </F>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: ".6rem" }}>
+          <F label="Amount (Tk.) *"><input className="input" value={f.amount} onChange={(ev) => setF({ ...f, amount: ev.target.value })} inputMode="decimal" placeholder="100000" /></F>
+          <F label="Share of net profit (%) *" hint="নেট লাভের কত শতাংশ পাবেন"><input className="input" value={f.sharePct} onChange={(ev) => setF({ ...f, sharePct: ev.target.value })} inputMode="decimal" placeholder="10" /></F>
+        </div>
+        <F label="Tenure · মেয়াদ">
+          <div style={{ display: "flex", gap: ".35rem", flexWrap: "wrap" }}>
+            {TENURES.map((m) => <button key={m} type="button" className={`chip ${f.months === m ? "on" : ""}`} onClick={() => setMonths(m)}>{m < 12 ? `${m} months` : `${m / 12} year${m > 12 ? "s" : ""}`}</button>)}
+            <button type="button" className={`chip ${f.months === 0 ? "on" : ""}`} onClick={() => setMonths(0)}>Custom</button>
+          </div>
+        </F>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: ".6rem" }}>
+          <F label="Start date"><input className="input" type="date" value={f.startDate} onChange={(ev) => setF((o) => ({ ...o, startDate: ev.target.value, endDate: o.months ? addMonths(ev.target.value, o.months) : o.endDate }))} /></F>
+          <F label="End date (last day)"><input className="input" type="date" value={f.endDate} onChange={(ev) => setF({ ...f, months: 0, endDate: ev.target.value })} /></F>
+        </div>
+        <F label="Money received into" hint="The account balance goes up by this amount. Choose “not through an account” for money already recorded elsewhere.">
+          <select className="input" value={f.accountId} onChange={(ev) => setF({ ...f, accountId: ev.target.value })}>
+            {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+            <option value="">— Not through an account —</option>
+          </select>
+        </F>
+        <F label="Note"><input className="input" value={f.note} onChange={(ev) => setF({ ...f, note: ev.target.value })} placeholder="e.g. agreement signed on …" /></F>
+        {amt > 0 && pct > 0 && f.endDate > f.startDate && (
+          <div className="card" style={{ padding: ".65rem .8rem", fontSize: ".85rem", background: "var(--green-soft)" }}>
+            {tk(amt)} for {tenureText(f.startDate, f.endDate)} ({fmtDate(f.startDate)} → {fmtDate(f.endDate)}). The investor earns <b>{pct}% of the business&apos;s net profit</b> in that time.
+            If net profit is Tk. 1,00,000, the share is <b>{tk(1000 * pct)}</b>.
+          </div>
+        )}
+        {err(e)}
+        <Foot busy={busy} onClose={onClose} onSave={save} label="Save Investment" />
+      </div>
+    </Modal>
+  );
+}
+
+type Preview = { rows: { id: string; number: number; investor: string; principal: number; sharePct: number; from: string; to: string; netProfit: number; share: number; already: number }[]; accounts: Ref[]; total: number };
+
+function presets() {
+  const t = today(), y = Number(t.slice(0, 4)), m = Number(t.slice(5, 7));
+  const lastDay = (yy: number, mm: number) => new Date(Date.UTC(yy, mm, 0)).toISOString().slice(0, 10);
+  const pm = m === 1 ? 12 : m - 1, py = m === 1 ? y - 1 : y;
+  const q = Math.floor((m - 1) / 3), pq = q === 0 ? 3 : q - 1, pqy = q === 0 ? y - 1 : y;
+  return [
+    { l: "Last month", from: `${py}-${String(pm).padStart(2, "0")}-01`, to: lastDay(py, pm) },
+    { l: "Last quarter", from: `${pqy}-${String(pq * 3 + 1).padStart(2, "0")}-01`, to: lastDay(pqy, pq * 3 + 3) },
+    { l: "This year so far", from: `${y}-01-01`, to: t },
+    { l: "Last year", from: `${y - 1}-01-01`, to: `${y - 1}-12-31` },
+  ];
+}
+
+/** Work out each active investor's share of net profit for a period, then pay or reinvest it. */
+export function ShareProfit({ onClose, onSaved, canEdit }: { onClose: () => void; onSaved: () => void; canEdit: boolean }) {
+  const P = useMemo(presets, []);
+  const [from, setFrom] = useState(P[0].from), [to, setTo] = useState(P[0].to);
+  const [data, setData] = useState<Preview | null>(null), [loading, setLoading] = useState(false);
+  const [lines, setLines] = useState<Record<string, { on: boolean; amount: string; mode: "pay" | "reinvest" }>>({});
+  const [date, setDate] = useState(today()), [accountId, setAccountId] = useState("");
+  const [busy, setBusy] = useState(false), [e, setE] = useState<string>();
+  useEffect(() => {
+    if (!from || !to || from > to) return;
+    let stop = false;
+    setLoading(true); setE(undefined);
+    fetch(`/api/investors?from=${from}&to=${to}`).then((r) => r.json()).then((d) => {
+      if (stop) return;
+      setLoading(false);
+      if (d.error) { setE(d.error); setData(null); return; }
+      setData(d);
+      setAccountId((a) => a || d.accounts[0]?.id || "");
+      setLines(Object.fromEntries(d.rows.map((r: Preview["rows"][number]) => [r.id, { on: r.share > 0 && r.already === 0, amount: String(r.share), mode: "pay" as const }])));
+    });
+    return () => { stop = true; };
+  }, [from, to]);
+  const chosen = data?.rows.filter((r) => lines[r.id]?.on && Number(lines[r.id].amount) > 0) || [];
+  const totalPay = chosen.filter((r) => lines[r.id].mode === "pay").reduce((a, r) => a + Number(lines[r.id].amount), 0);
+  async function save() {
+    setBusy(true); setE(undefined);
+    const { ok, data: d } = await post("/api/investors", { op: "record_profit", from, to, date, accountId: totalPay > 0 ? accountId : null, items: chosen.map((r) => ({ investmentId: r.id, amount: Number(lines[r.id].amount), mode: lines[r.id].mode })) });
+    setBusy(false);
+    if (ok) onSaved(); else setE(d.error);
+  }
+  const np = data?.rows[0]?.netProfit;
+  return (
+    <Modal title="Share Profit · লাভ বণ্টন" onClose={onClose} width={860}>
+      <div style={{ display: "grid", gap: ".7rem" }}>
+        <div style={{ display: "flex", gap: ".35rem", flexWrap: "wrap", alignItems: "center" }}>
+          {P.map((p) => <button key={p.l} type="button" className={`chip ${from === p.from && to === p.to ? "on" : ""}`} onClick={() => { setFrom(p.from); setTo(p.to); }}>{p.l}</button>)}
+          <input className="input" type="date" value={from} onChange={(ev) => setFrom(ev.target.value)} style={{ width: 150 }} />
+          <span className="sub">to</span>
+          <input className="input" type="date" value={to} onChange={(ev) => setTo(ev.target.value)} style={{ width: 150 }} />
+        </div>
+        {loading && <div className="sub">Calculating net profit…</div>}
+        {data && !loading && (data.rows.length === 0
+          ? <div className="sub" style={{ padding: "1rem", textAlign: "center" }}>No active investment in this period.</div>
+          : <>
+            {np !== undefined && data.rows.every((r) => r.from === data.rows[0].from && r.to === data.rows[0].to) && (
+              <div className={`card`} style={{ padding: ".6rem .8rem", fontSize: ".88rem" }}>
+                Net profit {fmtDate(from)} → {fmtDate(to)}: <b className={np >= 0 ? "pos" : "neg"}>{tk(np)}</b>
+                {np <= 0 && " — no profit to share for a loss period."}
+              </div>
+            )}
+            <div style={{ overflowX: "auto" }}>
+              <table className="tbl">
+                <thead><tr><th></th><th>Investor</th><th>Days counted</th><th className="num">Net profit</th><th className="num">Share</th><th className="num">Amount</th><th>Action</th></tr></thead>
+                <tbody>{data.rows.map((r) => {
+                  const l = lines[r.id] || { on: false, amount: "0", mode: "pay" as const };
+                  const setL = (p: Partial<typeof l>) => setLines({ ...lines, [r.id]: { ...l, ...p } });
+                  return (
+                    <tr key={r.id}>
+                      <td><input type="checkbox" checked={l.on} disabled={!canEdit} onChange={(ev) => setL({ on: ev.target.checked })} /></td>
+                      <td><div style={{ fontWeight: 600 }}>{r.investor}</div><div className="sub">#{r.number} · {tk(r.principal)}</div>
+                        {r.already > 0 && <div style={{ color: "var(--amber)", fontSize: ".75rem" }}>⚠ {tk(r.already)} already recorded for this period</div>}</td>
+                      <td className="sub">{fmtDate(r.from)} → {fmtDate(r.to)}</td>
+                      <td className="num">{tk(r.netProfit)}</td>
+                      <td className="num">{r.sharePct}%<div className="pos" style={{ fontWeight: 600 }}>{tk(r.share)}</div></td>
+                      <td className="num"><input className="input" style={{ width: 110, textAlign: "right" }} value={l.amount} disabled={!canEdit} onChange={(ev) => setL({ amount: ev.target.value, on: true })} inputMode="decimal" /></td>
+                      <td><select className="input" value={l.mode} disabled={!canEdit} onChange={(ev) => setL({ mode: ev.target.value as "pay" | "reinvest" })}>
+                        <option value="pay">Pay out · নগদ দিন</option><option value="reinvest">Reinvest · মূলধনে যোগ</option></select></td>
+                    </tr>);
+                })}</tbody>
+              </table>
+            </div>
+            {canEdit && chosen.length > 0 && (
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: ".6rem" }}>
+                <F label="Date"><input className="input" type="date" value={date} onChange={(ev) => setDate(ev.target.value)} /></F>
+                {totalPay > 0 && <F label={`Pay ${tk(totalPay)} from`}><select className="input" value={accountId} onChange={(ev) => setAccountId(ev.target.value)}>{data.accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></F>}
+              </div>
+            )}
+          </>)}
+        <div className="sub" style={{ fontSize: ".76rem" }}>Each investor&apos;s share = net profit (Profit &amp; Loss, FIFO cost) of the days their investment was active in this period × their %. A loss gives no share; principal is never reduced.</div>
+        {err(e)}
+        {canEdit && <Foot busy={busy} onClose={onClose} onSave={save} label={`Record ${chosen.length} profit share${chosen.length === 1 ? "" : "s"}`} />}
+      </div>
+    </Modal>
+  );
+}
+
+export function RollOverForm({ inv, accounts, onClose, onSaved }: { inv: Inv; accounts: Ref[]; onClose: () => void; onSaved: () => void }) {
+  const start0 = inv.end_date >= today() ? new Date(Date.parse(inv.end_date) + 86400000).toISOString().slice(0, 10) : today();
+  const [f, setF] = useState({ date: today(), months: 12, endDate: addMonths(start0, 12), sharePct: String(inv.share_pct), withProfit: inv.due > 0, extra: "", extraAccountId: accounts[0]?.id || "", note: "" });
+  const [busy, setBusy] = useState(false), [e, setE] = useState<string>();
+  const carried = inv.principal + (f.withProfit ? inv.due : 0), total = carried + (Number(f.extra) || 0);
+  async function save() {
+    setBusy(true); setE(undefined);
+    const { ok, data } = await post("/api/investors", { op: "rollover", id: inv.id, ...f, endDate: f.months ? null : f.endDate });
+    setBusy(false);
+    if (ok) onSaved(); else setE(data.error);
+  }
+  return (
+    <Modal title={`Roll Over #${inv.number} · ${inv.investor}`} onClose={onClose} width={540}>
+      <div style={{ display: "grid", gap: ".65rem" }}>
+        <div className="sub">টাকা ফেরত না দিয়ে নতুন মেয়াদে আবার বিনিয়োগ। Principal {tk(inv.principal)} · unpaid profit {tk(inv.due)}</div>
+        <label style={{ display: "flex", gap: ".5rem", alignItems: "center" }}>
+          <input type="checkbox" checked={f.withProfit} onChange={(ev) => setF({ ...f, withProfit: ev.target.checked })} disabled={inv.due <= 0} />
+          <span>Add the unpaid profit ({tk(inv.due)}) to the new principal · লাভসহ</span>
+        </label>
+        <F label="New tenure">
+          <div style={{ display: "flex", gap: ".35rem", flexWrap: "wrap" }}>
+            {TENURES.map((m) => <button key={m} type="button" className={`chip ${f.months === m ? "on" : ""}`} onClick={() => setF({ ...f, months: m, endDate: addMonths(start0, m) })}>{m < 12 ? `${m} months` : `${m / 12} year${m > 12 ? "s" : ""}`}</button>)}
+            <button type="button" className={`chip ${f.months === 0 ? "on" : ""}`} onClick={() => setF({ ...f, months: 0 })}>Custom</button>
+          </div>
+        </F>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: ".6rem" }}>
+          <F label="New term ends"><input className="input" type="date" value={f.endDate} onChange={(ev) => setF({ ...f, months: 0, endDate: ev.target.value })} /></F>
+          <F label="Share of net profit (%)"><input className="input" value={f.sharePct} onChange={(ev) => setF({ ...f, sharePct: ev.target.value })} inputMode="decimal" /></F>
+        </div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: ".6rem" }}>
+          <F label="Add more money (optional)"><input className="input" value={f.extra} onChange={(ev) => setF({ ...f, extra: ev.target.value })} inputMode="decimal" placeholder="0" /></F>
+          {Number(f.extra) > 0 && <F label="Received into"><select className="input" value={f.extraAccountId} onChange={(ev) => setF({ ...f, extraAccountId: ev.target.value })}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}<option value="">— Not through an account —</option></select></F>}
+        </div>
+        <div className="card" style={{ padding: ".6rem .8rem", background: "var(--green-soft)", fontSize: ".88rem" }}>
+          New term starts {fmtDate(start0)} with <b>{tk(total)}</b> at <b>{f.sharePct}%</b> of net profit until {fmtDate(f.months ? addMonths(start0, f.months) : f.endDate)}.
+          {!f.withProfit && inv.due > 0 && <> The unpaid profit {tk(inv.due)} stays due — pay it from “Share Profit”.</>}
+        </div>
+        {err(e)}
+        <Foot busy={busy} onClose={onClose} onSave={save} label="Roll Over" />
+      </div>
+    </Modal>
+  );
+}
+
+export function CloseForm({ inv, accounts, onClose, onSaved }: { inv: Inv; accounts: Ref[]; onClose: () => void; onSaved: () => void }) {
+  const [f, setF] = useState({ date: today(), accountId: accounts[0]?.id || "", note: "" });
+  const [busy, setBusy] = useState(false), [e, setE] = useState<string>();
+  async function save() {
+    setBusy(true); setE(undefined);
+    const { ok, data } = await post("/api/investors", { op: "close", id: inv.id, ...f });
+    setBusy(false);
+    if (ok) onSaved(); else setE(data.error);
+  }
+  return (
+    <Modal title={`Pay Back #${inv.number} · ${inv.investor}`} onClose={onClose}>
+      <div style={{ display: "grid", gap: ".65rem" }}>
+        <div>Return the principal <b>{tk(inv.principal)}</b> and close this investment. · মূলধন ফেরত</div>
+        {inv.due > 0 && <div style={{ color: "var(--amber)", fontSize: ".85rem" }}>⚠ {tk(inv.due)} profit is still unpaid. Record it from “Share Profit” before or after closing.</div>}
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: ".6rem" }}>
+          <F label="Date"><input className="input" type="date" value={f.date} onChange={(ev) => setF({ ...f, date: ev.target.value })} /></F>
+          <F label="Paid from"><select className="input" value={f.accountId} onChange={(ev) => setF({ ...f, accountId: ev.target.value })}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></F>
+        </div>
+        <F label="Note"><input className="input" value={f.note} onChange={(ev) => setF({ ...f, note: ev.target.value })} /></F>
+        {err(e)}
+        <Foot busy={busy} onClose={onClose} onSave={save} label="Pay Back & Close" />
+      </div>
+    </Modal>
+  );
+}
+
+export function EditTermForm({ inv, onClose, onSaved }: { inv: Inv; onClose: () => void; onSaved: () => void }) {
+  const [f, setF] = useState({ sharePct: String(inv.share_pct), endDate: inv.end_date, note: inv.note || "" });
+  const [busy, setBusy] = useState(false), [e, setE] = useState<string>();
+  async function save() {
+    setBusy(true); setE(undefined);
+    const { ok, data } = await post("/api/investors", { op: "update_investment", id: inv.id, ...f });
+    setBusy(false);
+    if (ok) onSaved(); else setE(data.error);
+  }
+  return (
+    <Modal title={`Edit Terms #${inv.number}`} onClose={onClose}>
+      <div style={{ display: "grid", gap: ".65rem" }}>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: ".6rem" }}>
+          <F label="Share of net profit (%)"><input className="input" value={f.sharePct} onChange={(ev) => setF({ ...f, sharePct: ev.target.value })} inputMode="decimal" /></F>
+          <F label="End date"><input className="input" type="date" value={f.endDate} onChange={(ev) => setF({ ...f, endDate: ev.target.value })} /></F>
+        </div>
+        <F label="Note"><input className="input" value={f.note} onChange={(ev) => setF({ ...f, note: ev.target.value })} /></F>
+        <div className="sub" style={{ fontSize: ".76rem" }}>Profit already recorded is not changed. Amount and start date can&apos;t be edited — delete and re-enter the investment instead.</div>
+        {err(e)}
+        <Foot busy={busy} onClose={onClose} onSave={save} />
+      </div>
+    </Modal>
+  );
+}
+
+export function PhasePill({ inv }: { inv: Inv }) {
+  if (inv.phase === "closed") return <span className="pill pill-muted">Closed</span>;
+  if (inv.phase === "rolled") return <span className="pill pill-muted">Rolled over</span>;
+  if (inv.phase === "matured") return <span className="pill pill-red">Matured</span>;
+  if (inv.daysLeft <= 30) return <span className="pill pill-amber">{inv.daysLeft} days left</span>;
+  return <span className="pill pill-green">Active</span>;
+}
