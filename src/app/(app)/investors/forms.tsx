@@ -218,7 +218,7 @@ export function ShareProfit({ onClose, onSaved, canEdit }: { onClose: () => void
           </>)}
         <div className="sub" style={{ fontSize: ".76rem" }}>Each investor&apos;s share = net profit (Profit &amp; Loss, FIFO cost) of the days their investment was active in this period × their %. A loss gives no share; principal is never reduced.</div>
         {err(e)}
-        {canEdit && <Foot busy={busy} onClose={onClose} onSave={save} label={`Record ${chosen.length} profit share${chosen.length === 1 ? "" : "s"}`} />}
+        {canEdit && chosen.length > 0 && <Foot busy={busy} onClose={onClose} onSave={save} label={`Record ${chosen.length} profit share${chosen.length === 1 ? "" : "s"}`} />}
       </div>
     </Modal>
   );
