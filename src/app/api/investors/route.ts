@@ -5,7 +5,7 @@ import { get, run, all } from "@/lib/db";
 import { uid, nowIso, todayIso } from "@/lib/util";
 import { logAudit } from "@/lib/audit";
 import { tk } from "@/lib/format";
-import { createInvestment, recordProfit, closeInvestment, rollOver, loadInvestments, shareFor, addMonths } from "@/lib/investors";
+import { createInvestment, recordProfit, closeInvestment, rollOver, addCapital, loadInvestments, loadContext, shareOf, addMonths } from "@/lib/investors";
 
 const iso = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
 const pos = (v: unknown) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0; };
@@ -26,8 +26,47 @@ export async function POST(req: Request) {
     return (await loadInvestments(bid, row.investor_id)).list.find((i) => i.id === id) || null;
   };
   const acct = async (id: unknown) => (id ? ((await belongs("accounts", id, bid)) ? String(id) : undefined) : null);
+  // undefined = not found; null = no scheme (fixed %)
+  const schemeOf = async (id: unknown) => (id ? (await get<{ id: string; name: string; pool_pct: number; start_date: string; end_date: string }>(
+    "SELECT id, name, pool_pct, start_date, end_date FROM investment_schemes WHERE id=? AND business_id=?", [String(id), bid])) ?? undefined : null);
 
   switch (b.op) {
+    case "save_scheme": {
+      const name = txt(b.name, 120), poolPct = Number(b.poolPct), start = iso(b.startDate), end = iso(b.endDate);
+      if (!name) return bad("Give the scheme a name");
+      if (!(poolPct > 0 && poolPct <= 100)) return bad("Investors' share must be between 0 and 100%");
+      if (!start || !end || end <= start) return bad("Scheme end must be after its start");
+      const f = [name, poolPct, start, end, Math.max(0, Math.min(24, Math.round(Number(b.noticeMonths) || 0))), txt(b.note, 1000)];
+      if (b.id) {
+        const r = await run("UPDATE investment_schemes SET name=?, pool_pct=?, start_date=?, end_date=?, notice_months=?, note=? WHERE id=? AND business_id=?", [...f, String(b.id), bid]);
+        if (!r.changes) return bad("Not found", 404);
+        await audit("update", "investment_scheme", String(b.id), `Scheme ${name}: investors get ${poolPct}% of net profit, ${start} → ${end}`);
+        return NextResponse.json({ ok: true, id: b.id });
+      }
+      const id = uid();
+      await run("INSERT INTO investment_schemes (id, business_id, name, pool_pct, start_date, end_date, notice_months, note, created_at) VALUES (?,?,?,?,?,?,?,?,?)", [id, bid, ...f, nowIso()]);
+      await audit("create", "investment_scheme", id, `New scheme ${name}: investors get ${poolPct}% of net profit, ${start} → ${end}`);
+      return NextResponse.json({ ok: true, id });
+    }
+    case "delete_scheme": {
+      const n = await get<{ n: number }>("SELECT COUNT(*) n FROM investments WHERE scheme_id=? AND business_id=?", [String(b.id || ""), bid]);
+      if (n && n.n > 0) return bad("This scheme has investments. Move or delete them first.", 409);
+      await run("DELETE FROM investment_schemes WHERE id=? AND business_id=?", [String(b.id || ""), bid]);
+      await audit("delete", "investment_scheme", String(b.id), "Deleted scheme");
+      return NextResponse.json({ ok: true });
+    }
+    case "add_capital": {
+      const inv = await invOf(b.id);
+      if (!inv || inv.status !== "active") return bad("Not found or already closed", 404);
+      const amount = pos(b.amount), date = iso(b.date) || todayIso();
+      if (!amount) return bad("Enter the amount");
+      if (date < inv.start_date || date > inv.end_date) return bad("The date must be inside this investment's term");
+      const accountId = await acct(b.accountId);
+      if (accountId === undefined) return bad("Account not found");
+      await addCapital(bid, inv, { amount, date, accountId, note: txt(b.note) }, ctx.user.id);
+      await audit("update", "investment", inv.id, `Investment #${inv.number} (${inv.investor}): ${tk(amount)} more added on ${date}`);
+      return NextResponse.json({ ok: true });
+    }
     case "save_investor": {
       const name = txt(b.name, 120);
       if (!name) return bad("Name is required");
@@ -53,26 +92,31 @@ export async function POST(req: Request) {
     case "create_investment": {
       const v = await get<{ name: string }>("SELECT name FROM investors WHERE id=? AND business_id=?", [String(b.investorId || ""), bid]);
       if (!v) return bad("Choose an investor");
-      const amount = pos(b.amount), sharePct = Number(b.sharePct);
-      const startDate = iso(b.startDate) || todayIso();
-      const endDate = iso(b.endDate) || (Number(b.months) > 0 ? addMonths(startDate, Number(b.months)) : null);
+      const sc = await schemeOf(b.schemeId);
+      if (sc === undefined) return bad("Scheme not found");
+      const amount = pos(b.amount), sharePct = sc ? sc.pool_pct : Number(b.sharePct);
+      const startDate = iso(b.startDate) || (sc ? sc.start_date : todayIso());
+      const endDate = iso(b.endDate) || (sc ? sc.end_date : Number(b.months) > 0 ? addMonths(startDate, Number(b.months)) : null);
       if (!amount) return bad("Enter the amount");
       if (!(sharePct > 0 && sharePct <= 100)) return bad("Profit share must be between 0 and 100%");
+      if (sc && (startDate < sc.start_date || startDate > sc.end_date)) return bad(`The start date must be inside the scheme (${sc.start_date} → ${sc.end_date})`);
       if (!endDate || endDate <= startDate) return bad("Tenure end must be after the start date");
       const accountId = await acct(b.accountId);
       if (accountId === undefined) return bad("Account not found");
-      const r = await createInvestment(bid, { investorId: String(b.investorId), amount, startDate, endDate, sharePct, accountId, note: txt(b.note) }, ctx.user.id);
-      await audit("create", "investment", r.id, `Investment #${r.number}: ${v.name} ${tk(amount)} at ${sharePct}% of net profit, ${startDate} → ${endDate}`);
+      const r = await createInvestment(bid, { investorId: String(b.investorId), amount, startDate, endDate, sharePct, schemeId: sc ? sc.id : null, accountId, note: txt(b.note) }, ctx.user.id);
+      await audit("create", "investment", r.id, `Investment #${r.number}: ${v.name} ${tk(amount)} ${sc ? `in scheme ${sc.name}` : `at ${sharePct}% of net profit`}, ${startDate} → ${endDate}`);
       return NextResponse.json({ ok: true, ...r });
     }
     case "update_investment": {
       const inv = await invOf(b.id);
       if (!inv) return bad("Not found", 404);
-      const sharePct = Number(b.sharePct), endDate = iso(b.endDate);
+      const sc = await schemeOf(b.schemeId);
+      if (sc === undefined) return bad("Scheme not found");
+      const sharePct = sc ? sc.pool_pct : Number(b.sharePct), endDate = iso(b.endDate);
       if (!(sharePct > 0 && sharePct <= 100)) return bad("Profit share must be between 0 and 100%");
       if (!endDate || endDate <= inv.start_date) return bad("Tenure end must be after the start date");
-      await run("UPDATE investments SET share_pct=?, end_date=?, note=? WHERE id=? AND business_id=?", [sharePct, endDate, txt(b.note), inv.id, bid]);
-      await audit("update", "investment", inv.id, `Investment #${inv.number}: ${sharePct}% until ${endDate}`);
+      await run("UPDATE investments SET share_pct=?, end_date=?, scheme_id=?, note=? WHERE id=? AND business_id=?", [sharePct, endDate, sc ? sc.id : null, txt(b.note), inv.id, bid]);
+      await audit("update", "investment", inv.id, `Investment #${inv.number}: ${sc ? `scheme ${sc.name}` : `${sharePct}%`} until ${endDate}`);
       return NextResponse.json({ ok: true });
     }
     case "delete_investment": {
@@ -100,7 +144,7 @@ export async function POST(req: Request) {
       if (accountId === undefined) return bad("Account not found");
       const items = Array.isArray(b.items) ? b.items.slice(0, 200) : [];
       if (!items.length) return bad("Nothing to record");
-      const memo = new Map<string, number>();
+      const { ctx: c } = await loadContext(bid);
       let n = 0;
       for (const it of items) {
         const inv = await invOf(it.investmentId);
@@ -109,8 +153,8 @@ export async function POST(req: Request) {
         if (!amount) continue;
         const mode = it.mode === "reinvest" ? "reinvest" : "pay";
         if (mode === "pay" && !accountId) return bad("Choose the account the profit is paid from");
-        const s = await shareFor(bid, inv, from, to, memo);
-        await recordProfit(bid, { investmentId: inv.id, amount, date, mode, accountId, from: s.from, to: s.to, netProfit: s.netProfit, sharePct: inv.share_pct }, ctx.user.id);
+        const s = await shareOf(bid, inv, from, to, c);
+        await recordProfit(bid, { investmentId: inv.id, amount, date, mode, accountId, from: s.from, to: s.to, netProfit: s.netProfit, sharePct: s.pct }, ctx.user.id);
         await audit("create", "investment", inv.id, `Investment #${inv.number} (${inv.investor}): profit ${tk(amount)} ${mode === "pay" ? "paid" : "reinvested"} for ${s.from} → ${s.to}`);
         n++;
       }
@@ -128,13 +172,20 @@ export async function POST(req: Request) {
     case "rollover": {
       const inv = await invOf(b.id);
       if (!inv || inv.status !== "active") return bad("Not found or already closed", 404);
-      const sharePct = Number(b.sharePct) || inv.share_pct;
+      const sc = await schemeOf(b.schemeId);
+      if (sc === undefined) return bad("Scheme not found");
+      const sharePct = sc ? sc.pool_pct : Number(b.sharePct) || inv.share_pct;
       if (!(sharePct > 0 && sharePct <= 100)) return bad("Profit share must be between 0 and 100%");
+      const startDate = iso(b.startDate) || (sc ? sc.start_date : null);
+      if (startDate && startDate <= inv.start_date) return bad("The new term must start after the old one started");
       const extra = pos(b.extra);
       const extraAccountId = extra ? await acct(b.extraAccountId) : null;
       if (extraAccountId === undefined) return bad("Account not found");
-      const r = await rollOver(bid, inv, { date: iso(b.date) || todayIso(), months: Number(b.months) || 12, endDate: iso(b.endDate), sharePct, withProfit: !!b.withProfit, extra, extraAccountId, note: txt(b.note) }, ctx.user.id);
-      await audit("create", "investment", r.id, `Investment #${inv.number} (${inv.investor}) rolled over into #${r.number}: ${tk(r.amount)} at ${sharePct}% ${r.start} → ${r.end}${b.withProfit ? " (with profit)" : ""}`);
+      const r = await rollOver(bid, inv, {
+        date: iso(b.date) || todayIso(), months: Number(b.months) || 12, endDate: iso(b.endDate) || (sc ? sc.end_date : null), startDate,
+        sharePct, schemeId: sc ? sc.id : null, withProfit: !!b.withProfit, extra, extraDate: iso(b.extraDate), extraAccountId, note: txt(b.note),
+      }, ctx.user.id);
+      await audit("create", "investment", r.id, `Investment #${inv.number} (${inv.investor}) rolled over into #${r.number}: ${tk(r.carried)} carried + ${tk(extra)} new cash = ${tk(r.amount)}, ${sc ? `scheme ${sc.name}` : `${sharePct}%`} ${r.start} → ${r.end}`);
       return NextResponse.json({ ok: true, ...r });
     }
     case "delete_move": {
@@ -160,15 +211,14 @@ export async function GET(req: Request) {
   const u = new URL(req.url);
   const from = iso(u.searchParams.get("from")), to = iso(u.searchParams.get("to"));
   if (!from || !to || from > to) return bad("Choose the profit period");
-  const { list, moves } = await loadInvestments(bid);
-  const memo = new Map<string, number>();
+  const [{ list, moves }, { ctx: c }] = await Promise.all([loadInvestments(bid), loadContext(bid)]);
   const rows = [];
   for (const inv of list.filter((i) => i.status === "active" && i.start_date <= to && i.end_date >= from)) {
-    const s = await shareFor(bid, inv, from, to, memo);
+    const s = await shareOf(bid, inv, from, to, c);
     // profit already recorded for an overlapping period
     const already = moves.filter((m) => m.investment_id === inv.id && (m.kind === "profit_paid" || m.kind === "profit_reinvested") && m.period_from && m.period_to && m.period_from <= s.to && m.period_to >= s.from)
       .reduce((a, m) => a + m.amount, 0);
-    rows.push({ id: inv.id, number: inv.number, investor: inv.investor, investorId: inv.investor_id, principal: inv.principal, sharePct: inv.share_pct, ...s, already: Math.round(already * 100) / 100 });
+    rows.push({ id: inv.id, number: inv.number, investor: inv.investor, investorId: inv.investor_id, principal: inv.principal, sharePct: s.pct, scheme: inv.scheme, poolPct: inv.poolPct, ...s, already: Math.round(already * 100) / 100 });
   }
   const accounts = await all<{ id: string; name: string }>("SELECT id, name FROM accounts WHERE business_id=? ORDER BY created_at", [bid]);
   return NextResponse.json({ ok: true, from, to, rows, accounts, total: Math.round(rows.reduce((a, r) => a + r.share, 0) * 100) / 100 });

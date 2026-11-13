@@ -23,5 +23,5 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   );
   if (!investor) notFound();
   return <InvestorDetail canEdit={ctx.role === "Owner" || ctx.role === "Admin"} investor={investor} list={data.list} moves={data.moves}
-    accounts={accounts} investors={investors} business={biz || { name: ctx.business.name, phone: null, address: null }} today={todayIso()} />;
+    accounts={accounts} investors={investors} schemes={data.schemes} business={biz || { name: ctx.business.name, phone: null, address: null }} today={todayIso()} />;
 }

@@ -75,6 +75,20 @@ CREATE TABLE IF NOT EXISTS investors (
   created_at TEXT NOT NULL
 );
 
+-- A pooled scheme (e.g. mudaraba): all its investors together earn pool_pct % of net profit,
+-- split between them by capital × days. Investments without a scheme use their own share_pct.
+CREATE TABLE IF NOT EXISTS investment_schemes (
+  id TEXT PRIMARY KEY,
+  business_id TEXT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  pool_pct REAL NOT NULL,               -- % of NET PROFIT shared by all investors of the scheme
+  start_date TEXT NOT NULL,
+  end_date TEXT NOT NULL,               -- inclusive
+  notice_months INTEGER NOT NULL DEFAULT 0,
+  note TEXT,
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS investments (
   id TEXT PRIMARY KEY,
   business_id TEXT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
@@ -86,6 +100,7 @@ CREATE TABLE IF NOT EXISTS investments (
   share_pct REAL NOT NULL,              -- % of the business's NET PROFIT this investor earns
   status TEXT NOT NULL DEFAULT 'active',-- active | closed (principal paid back) | rolled (moved into a new term)
   rolled_from_id TEXT,                  -- previous term this one continues
+  scheme_id TEXT,                       -- set: profit comes from the scheme pool (share_pct unused)
   note TEXT,
   created_by TEXT,
   created_at TEXT NOT NULL,
@@ -412,4 +427,5 @@ export const MIGRATIONS: [string, string, string][] = [
   ["payments", "number", "INTEGER NOT NULL DEFAULT 0"], ["payments", "is_auto", "INTEGER NOT NULL DEFAULT 0"], ["payments", "images", "TEXT"],
   ["expenses", "number", "INTEGER NOT NULL DEFAULT 0"], ["expenses", "lines", "TEXT"], ["expenses", "images", "TEXT"],
   ["incomes", "number", "INTEGER NOT NULL DEFAULT 0"], ["incomes", "lines", "TEXT"], ["incomes", "images", "TEXT"],
+  ["investments", "scheme_id", "TEXT"],
 ];

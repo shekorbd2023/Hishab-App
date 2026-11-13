@@ -6,7 +6,7 @@ import { uid, nowIso } from "@/lib/util";
 
 const TABLES = [
   "parties", "items", "accounts", "documents", "payments",
-  "expenses", "incomes", "transfers", "account_adjustments", "stock_adjustments", "investors", "investments", "investment_moves", "reminders", "categories", "units", "counters",
+  "expenses", "incomes", "transfers", "account_adjustments", "stock_adjustments", "investors", "investment_schemes", "investments", "investment_moves", "reminders", "categories", "units", "counters",
 ];
 
 const MAX_ROWS = 500;
@@ -110,7 +110,7 @@ export async function POST(req: Request) {
   if (remap) {
     for (const tbl of [...TABLES, "doc_items"]) for (const r of data[tbl] || []) if (r && typeof r.id === "string") idMap.set(r.id, uid());
   }
-  const REF_COLS = ["party_id", "item_id", "account_id", "document_id", "from_account_id", "to_account_id", "source_id", "investor_id", "investment_id", "rolled_from_id"];
+  const REF_COLS = ["party_id", "item_id", "account_id", "document_id", "from_account_id", "to_account_id", "source_id", "investor_id", "investment_id", "rolled_from_id", "scheme_id"];
 
   // Safety net: keep a snapshot of the current data (inside the database, so it also works online) before wiping it.
   try {

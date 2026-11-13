@@ -12,7 +12,7 @@ export default async function Page() {
   if (!ctx) redirect("/login");
   if (!["Owner", "Admin", "Partner"].includes(ctx.role)) redirect("/dashboard");
   const bid = ctx.business.id;
-  const [{ list, moves }, investors, accounts] = await par(
+  const [{ list, moves, schemes }, investors, accounts] = await par(
     () => loadInvestments(bid),
     () => all<{ id: string; name: string; phone: string | null; email: string | null; address: string | null; notes: string | null }>(
       "SELECT id, name, phone, email, address, notes FROM investors WHERE business_id=? ORDER BY name COLLATE NOCASE", [bid]),
@@ -20,5 +20,5 @@ export default async function Page() {
   );
   const year = todayIso().slice(0, 4);
   const paidThisYear = moves.filter((m) => (m.kind === "profit_paid" || m.kind === "profit_reinvested") && m.date.startsWith(year)).reduce((a, m) => a + m.amount, 0);
-  return <InvestorsClient canEdit={ctx.role === "Owner" || ctx.role === "Admin"} list={list} investors={investors} accounts={accounts} paidThisYear={paidThisYear} today={todayIso()} />;
+  return <InvestorsClient schemes={schemes} canEdit={ctx.role === "Owner" || ctx.role === "Admin"} list={list} investors={investors} accounts={accounts} paidThisYear={paidThisYear} today={todayIso()} />;
 }

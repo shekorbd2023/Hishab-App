@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Kpi, MoreButton, post, useToast, BackButton } from "@/components/ui";
 import { tk, fmtDate } from "@/lib/format";
-import { InvestorForm, InvestmentForm, ShareProfit, RollOverForm, CloseForm, EditTermForm, PhasePill, tenureText, type Inv, type InvestorRow, type Ref } from "../forms";
+import { InvestorForm, InvestmentForm, ShareProfit, RollOverForm, CloseForm, EditTermForm, AddCapitalForm, PhasePill, tenureText, ruleText, type Inv, type InvestorRow, type Ref, type SchemeRow } from "../forms";
 
 type Move = { id: string; investment_id: string; kind: string; amount: number; date: string; account_id: string | null; account: string | null; period_from: string | null; period_to: string | null; net_profit: number | null; share_pct: number | null; note: string | null; created_at: string };
 
@@ -14,13 +14,13 @@ const LABEL: Record<string, string> = {
 // from the investor's side: + money the business holds for them, − money they took out
 const SIGN: Record<string, number> = { capital_in: 1, rollover_in: 1, profit_reinvested: 1, profit_paid: 0, principal_return: -1, rollover_out: -1 };
 
-export default function InvestorDetail({ canEdit, investor, list, moves, accounts, investors, business, today }: {
-  canEdit: boolean; investor: InvestorRow & { created_at: string }; list: Inv[]; moves: Move[]; accounts: Ref[]; investors: Ref[];
+export default function InvestorDetail({ canEdit, investor, list, moves, accounts, investors, schemes, business, today }: {
+  canEdit: boolean; investor: InvestorRow & { created_at: string }; list: Inv[]; moves: Move[]; accounts: Ref[]; investors: Ref[]; schemes: SchemeRow[];
   business: { name: string; phone: string | null; address: string | null }; today: string;
 }) {
   const router = useRouter();
   const { toast, node } = useToast();
-  const [modal, setModal] = useState<null | { k: "edit" | "new" | "share" } | { k: "roll" | "close" | "terms"; inv: Inv }>(null);
+  const [modal, setModal] = useState<null | { k: "edit" | "new" | "share" } | { k: "roll" | "close" | "terms" | "add"; inv: Inv }>(null);
   const done = (m: string) => { setModal(null); toast(m); router.refresh(); };
   const live = list.filter((i) => i.status === "active");
   const invested = live.reduce((a, i) => a + i.principal, 0);
@@ -77,7 +77,7 @@ export default function InvestorDetail({ canEdit, investor, list, moves, account
             <div key={i.id} className="card" style={{ padding: "1rem", breakInside: "avoid" }}>
               <div className="row" style={{ justifyContent: "space-between", gap: ".5rem", flexWrap: "wrap" }}>
                 <div>
-                  <div style={{ fontWeight: 700, fontSize: "15px" }}>Investment #{i.number} · {tk(i.principal)} · {i.share_pct}% of net profit <PhasePill inv={i} /></div>
+                  <div style={{ fontWeight: 700, fontSize: "15px" }}>Investment #{i.number} · {tk(i.principal)} · {ruleText(i)} <PhasePill inv={i} /></div>
                   <div className="sub">{fmtDate(i.start_date)} → {fmtDate(i.end_date)} ({tenureText(i.start_date, i.end_date)}){i.rolled_from_id ? " · continued from a previous term" : ""}{i.note ? ` · ${i.note}` : ""}</div>
                 </div>
                 {canEdit && i.status === "active" && (
@@ -85,7 +85,8 @@ export default function InvestorDetail({ canEdit, investor, list, moves, account
                     <button className={`btn ${i.matured ? "btn-primary" : ""}`} onClick={() => setModal({ k: "roll", inv: i })}>Roll Over</button>
                     <button className="btn" onClick={() => setModal({ k: "close", inv: i })}>Pay Back</button>
                     <MoreButton items={[
-                      { label: "Edit % / end date", icon: "edit", onClick: () => setModal({ k: "terms", inv: i }) },
+                      { label: "Add money", icon: "plus", onClick: () => setModal({ k: "add", inv: i }) },
+                      { label: "Edit terms / scheme", icon: "edit", onClick: () => setModal({ k: "terms", inv: i }) },
                       { label: "Delete investment", icon: "trash", danger: true, onClick: () => del("delete_investment", i.id, `Delete investment #${i.number}? Use this only for a wrong entry.`) },
                     ]} />
                   </div>
@@ -97,6 +98,7 @@ export default function InvestorDetail({ canEdit, investor, list, moves, account
                   <div className="sub" style={{ fontSize: ".75rem", marginTop: ".25rem" }}>{i.matured ? `Matured ${-i.daysLeft} day(s) ago` : `${i.daysLeft} day(s) left`} · earned {tk(i.earned)} · paid {tk(i.profitPaid)} · reinvested {tk(i.profitReinvested)} · due <b className={i.due > 0 ? "neg" : ""}>{tk(i.due)}</b></div>
                 </div>
               )}
+              <TermSummary inv={i} moves={mv} next={list.find((x) => x.rolled_from_id === i.id)} />
               <table className="tbl" style={{ marginTop: ".5rem" }}>
                 <thead><tr><th>Date</th><th>Entry</th><th>Profit period</th><th>Account</th><th className="num">Amount</th>{canEdit && <th className="no-print"></th>}</tr></thead>
                 <tbody>
@@ -104,7 +106,7 @@ export default function InvestorDetail({ canEdit, investor, list, moves, account
                     <tr key={m.id}>
                       <td>{fmtDate(m.date)}</td>
                       <td>{LABEL[m.kind] || m.kind}{m.note && m.note !== LABEL[m.kind] ? <div className="sub">{m.note}</div> : null}</td>
-                      <td className="sub">{m.period_from ? `${fmtDate(m.period_from)} → ${fmtDate(m.period_to)}${m.net_profit !== null ? ` · net profit ${tk(m.net_profit)} × ${m.share_pct}%` : ""}` : "—"}</td>
+                      <td className="sub">{m.period_from ? `${fmtDate(m.period_from)} → ${fmtDate(m.period_to)}${m.net_profit !== null && m.share_pct !== null ? (Math.abs((m.net_profit * m.share_pct) / 100 - m.amount) <= 1 ? ` · net profit ${tk(m.net_profit)} × ${Math.round(m.share_pct * 100) / 100}%` : " · amount set by hand") : ""}` : "—"}</td>
                       <td className="sub">{m.account || "—"}</td>
                       <td className={`num ${m.kind === "profit_paid" || m.kind === "profit_reinvested" ? "pos" : SIGN[m.kind] < 0 ? "neg" : ""}`}>{tk(m.amount)}</td>
                       {canEdit && <td className="no-print" style={{ textAlign: "right" }}>{["profit_paid", "profit_reinvested", "principal_return"].includes(m.kind) &&
@@ -119,19 +121,60 @@ export default function InvestorDetail({ canEdit, investor, list, moves, account
       </div>
 
       <div className="sub" style={{ fontSize: ".78rem", marginTop: "1rem" }}>
-        Profit share = {investor.name}&apos;s % × the business&apos;s net profit (Profit &amp; Loss with FIFO cost) for the days the investment was active. A loss period gives no share; the principal is not reduced.
+        Profit share = fixed %: {investor.name}&apos;s % × the business&apos;s net profit (Profit &amp; Loss with FIFO cost) for the days the investment was active.
+        Scheme: the scheme&apos;s pool % × net profit, split between its investors by taka × days (money added later earns from the day it came). A loss period gives no share; the principal is not reduced.
+        “Roll over” = money not paid out in cash but kept in the business as the next term&apos;s capital.
       </div>
       <div className="print-only" style={{ marginTop: "2.5rem", display: "flex", justifyContent: "space-between" }}>
         <div>______________________<br />{business.name}</div><div>______________________<br />{investor.name}</div>
       </div>
 
       {modal?.k === "edit" && <InvestorForm initial={investor} onClose={() => setModal(null)} onSaved={() => done("Saved")} />}
-      {modal?.k === "new" && <InvestmentForm investors={investors} accounts={accounts} investorId={investor.id} onClose={() => setModal(null)} onSaved={() => done("Investment saved")} />}
+      {modal?.k === "add" && <AddCapitalForm inv={modal.inv} accounts={accounts} onClose={() => setModal(null)} onSaved={() => done("Money added")} />}
+      {modal?.k === "new" && <InvestmentForm investors={investors} accounts={accounts} schemes={schemes} investorId={investor.id} onClose={() => setModal(null)} onSaved={() => done("Investment saved")} />}
       {modal?.k === "share" && <ShareProfit canEdit={canEdit} onClose={() => setModal(null)} onSaved={() => done("Profit share recorded")} />}
-      {modal?.k === "roll" && <RollOverForm inv={modal.inv} accounts={accounts} onClose={() => setModal(null)} onSaved={() => done("Rolled over into a new term")} />}
+      {modal?.k === "roll" && <RollOverForm inv={modal.inv} accounts={accounts} schemes={schemes} onClose={() => setModal(null)} onSaved={() => done("Rolled over into a new term")} />}
       {modal?.k === "close" && <CloseForm inv={modal.inv} accounts={accounts} onClose={() => setModal(null)} onSaved={() => done("Principal paid back")} />}
-      {modal?.k === "terms" && <EditTermForm inv={modal.inv} onClose={() => setModal(null)} onSaved={() => done("Saved")} />}
+      {modal?.k === "terms" && <EditTermForm inv={modal.inv} schemes={schemes} onClose={() => setModal(null)} onSaved={() => done("Saved")} />}
       {node}
+    </div>
+  );
+}
+
+/** The term in one glance: where the money came from, what it earned, and how it was settled. */
+function TermSummary({ inv, moves, next }: { inv: Inv; moves: Move[]; next?: Inv }) {
+  const sum = (k: string) => moves.filter((m) => m.kind === k).reduce((a, m) => a + m.amount, 0);
+  const rolledIn = sum("rollover_in"), cash = sum("capital_in"), earned = inv.profitPaid + inv.profitReinvested + inv.due;
+  const owed = inv.principal - inv.profitReinvested + earned; // capital in + all profit earned
+  const settledCashProfit = inv.profitPaid, back = inv.paidBack, rolled = inv.rolledOut;
+  const open = inv.status === "active";
+  const remaining = Math.max(0, Math.round((owed - settledCashProfit - back - rolled) * 100) / 100);
+  const Row = ({ l, v, b, tone }: { l: string; v: number; b?: boolean; tone?: string }) => (
+    <tr style={b ? { fontWeight: 700, borderTop: "1px solid var(--border)" } : undefined}><td style={{ padding: ".18rem 0" }}>{l}</td><td className={`num ${tone || ""}`}>{tk(v)}</td></tr>
+  );
+  return (
+    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: ".8rem", margin: ".7rem 0 .3rem", fontSize: ".86rem" }}>
+      <div style={{ background: "var(--hover)", borderRadius: 10, padding: ".55rem .8rem" }}>
+        <div className="sub" style={{ fontWeight: 600, marginBottom: ".2rem" }}>মূলধন · Capital</div>
+        <table style={{ width: "100%", borderCollapse: "collapse" }}><tbody>
+          {rolledIn > 0 && <Row l="আগের মেয়াদ থেকে roll over" v={rolledIn} />}
+          {cash > 0 && <Row l={rolledIn > 0 ? "+ নতুন নগদ" : "নগদ বিনিয়োগ"} v={cash} />}
+          {inv.profitReinvested > 0 && <Row l="+ লাভ মূলধনে যোগ" v={inv.profitReinvested} />}
+          <Row l="= মোট মূলধন" v={inv.principal} b />
+        </tbody></table>
+      </div>
+      <div style={{ background: "var(--hover)", borderRadius: 10, padding: ".55rem .8rem" }}>
+        <div className="sub" style={{ fontWeight: 600, marginBottom: ".2rem" }}>{open ? "এখন পর্যন্ত · So far" : "মেয়াদ শেষে · Settlement"}</div>
+        <table style={{ width: "100%", borderCollapse: "collapse" }}><tbody>
+          <Row l="মূলধন (লাভ যোগের আগে)" v={inv.principal - inv.profitReinvested} />
+          <Row l="+ লাভ (মোট)" v={earned} tone="pos" />
+          <Row l="= মোট পাওনা" v={owed} b />
+          {settledCashProfit > 0 && <Row l="− লাভ নগদে দেওয়া হয়েছে" v={settledCashProfit} />}
+          {back > 0 && <Row l="− মূলধন নগদে ফেরত" v={back} />}
+          {rolled > 0 && <Row l={`− roll over${next ? ` → #${next.number}` : ""} (নগদ নয়)`} v={rolled} />}
+          {open ? <Row l="= এখন investor-এর পাওনা" v={remaining} b /> : <Row l="= বাকি পাওনা" v={remaining} b tone={remaining > 0 ? "neg" : undefined} />}
+        </tbody></table>
+      </div>
     </div>
   );
 }
