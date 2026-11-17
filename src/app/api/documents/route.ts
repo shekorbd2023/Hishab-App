@@ -1,3 +1,4 @@
+import { withOfflineKey } from "@/lib/offlineKey";
 import { NextResponse, after } from "next/server";
 import { notifyInvoice } from "@/lib/notify";
 import { requireCtx, can, getMember, belongs } from "@/lib/auth";
@@ -26,7 +27,7 @@ function parseCharges(raw: unknown): Charge[] {
     .filter((c) => c.title && c.amount);
 }
 
-export async function POST(req: Request) {
+async function handlePost(req: Request) {
   const ctx = await requireCtx();
   if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const bid = ctx.business.id;
@@ -94,3 +95,6 @@ export async function POST(req: Request) {
 
   return NextResponse.json({ error: "Unknown op" }, { status: 400 });
 }
+
+
+export const POST = withOfflineKey(handlePost);

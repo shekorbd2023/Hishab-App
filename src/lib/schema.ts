@@ -128,6 +128,15 @@ CREATE TABLE IF NOT EXISTS investment_moves (
 );
 CREATE INDEX IF NOT EXISTS idx_invmoves_biz ON investment_moves(business_id, investment_id);
 
+-- Offline sync: reply stored per device outbox key so a replayed entry is never saved twice
+CREATE TABLE IF NOT EXISTS offline_ops (
+  business_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  response TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (business_id, key)
+);
+
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY,
   email TEXT UNIQUE NOT NULL,

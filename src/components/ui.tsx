@@ -1,5 +1,6 @@
 "use client";
 // Shared UI kit — Karbar-style building blocks used by every screen.
+import { sendJson } from "@/lib/offline";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 
@@ -465,9 +466,8 @@ export function useToast() {
 }
 
 /* ============================== POST helper ============================== */
-export async function post<T = Record<string, unknown>>(url: string, body: unknown): Promise<{ ok: boolean; data: T & { error?: string } }> {
-  const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-  let data = {} as T & { error?: string };
-  try { data = await res.json(); } catch { /* ignore */ }
-  return { ok: res.ok && !(data as { error?: string }).error, data };
+/** POST JSON. Works offline for new sales/purchases/payments/expenses (queued → `data.queued`); see lib/offline.ts. */
+export async function post<T = Record<string, unknown>>(url: string, body: unknown): Promise<{ ok: boolean; data: T & { error?: string; queued?: boolean } }> {
+  const { ok, data } = await sendJson<T>(url, (body || {}) as Record<string, unknown>);
+  return { ok, data };
 }

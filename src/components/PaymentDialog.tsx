@@ -77,6 +77,13 @@ export default function PaymentDialog({
     const { ok, data } = await post<{ id: string; number: number }>("/api/payments", body);
     setBusy(false);
     if (!ok) return setErr(data.error || "Could not save the payment.");
+    if (data.queued) {
+      setSavedNote(`${label} অফলাইনে সেভ হয়েছে — নেট এলে নিজে থেকে সিঙ্ক হবে`);
+      setManual(false);
+      setF({ ...blank(), party: null, amount: "", note: "", images: [], number: "" });
+      if (!again) onClose?.();
+      return;
+    }
     const res = { id: edit ? edit.id : data.id, number: edit ? Number(f.number) : data.number, again };
     if (again && !edit) {
       setSavedNote(`${label} #${res.number} saved.`);

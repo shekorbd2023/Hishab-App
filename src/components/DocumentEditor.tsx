@@ -219,6 +219,13 @@ export default function DocumentEditor({
     const { ok, data } = await post<{ id: string; number: number }>("/api/documents", body);
     setBusy(false);
     if (!ok) { setErrors([data.error || "Could not save. Please try again."]); return; }
+    if (data.queued) {
+      // saved offline: clear the form for the next entry; the number is given when it syncs
+      toast(`${meta.single} অফলাইনে সেভ হয়েছে — নেট এলে নিজে থেকে সিঙ্ক হবে`);
+      setLines([emptyLine()]); setCharges([]); setDocDiscount(""); setNotes(""); setImages([]); setDueDate(""); setReceived("");
+      setManualNo(false);
+      return;
+    }
     if (mode === "print") { router.push(`/doc/${data.id}?print=1${settings.print_type === "thermal" ? "&thermal=1" : ""}`); return; }
     if (mode === "save") { router.push(`/doc/${data.id}`); return; }
     // Save & New

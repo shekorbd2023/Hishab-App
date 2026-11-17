@@ -1,4 +1,5 @@
 "use client";
+import { sendJson } from "./offline";
 
 export function csvCell(v: unknown): string {
   const s = v === null || v === undefined ? "" : String(v);
@@ -26,12 +27,6 @@ export function downloadCsv(filename: string, headers: string[], rows: unknown[]
 }
 
 export async function api(url: string, body: unknown): Promise<{ ok: boolean; data: Record<string, unknown> }> {
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  });
-  let data: Record<string, unknown> = {};
-  try { data = await res.json(); } catch { /* ignore */ }
-  return { ok: res.ok, data };
+  const { ok, data } = await sendJson<Record<string, unknown>>(url, (body || {}) as Record<string, unknown>);
+  return { ok, data };
 }

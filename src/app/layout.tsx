@@ -4,6 +4,7 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Hishab — Business Manager",
   description: "Parties, inventory, sales, purchase, POS, accounts and reports for small businesses.",
+  manifest: "/manifest.webmanifest",
 };
 
 export const viewport: Viewport = {

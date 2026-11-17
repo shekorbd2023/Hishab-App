@@ -171,6 +171,11 @@ function CashDialog({ kind, W, row, nextNo, accounts, categories, onCategory, on
     const { ok, data } = await post<{ number: number }>("/api/cashbook", payload);
     setBusy(false);
     if (!ok) { setErr(data.error || "Could not save."); return; }
+    if (data.queued) {
+      onSaved(again, `${W.one} অফলাইনে সেভ হয়েছে — নেট এলে নিজে থেকে সিঙ্ক হবে`);
+      if (again) { setManual(false); setAmount(""); setNote(""); setLines([{ key: K++, name: "", qty: "1", rate: "" }]); }
+      return;
+    }
     onSaved(again, `${W.one} #${edit ? no : data.number} saved`);
     if (again) {
       setNo(String((data.number || Number(no)) + 1)); setManual(false); setAmount(""); setNote("");

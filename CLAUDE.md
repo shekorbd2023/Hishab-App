@@ -51,6 +51,16 @@ sales/purchase, POS, accounts, expenses, reports). Bilingual EN/BN, BDT (`Tk.`).
 - Every create/update/delete writes an `audit_log` row via `logAudit()`.
 - i18n: `src/lib/i18n.ts` dictionaries `en`/`bn`; locale in `hishab_locale` cookie.
 
+## Offline (v0.5)
+- `public/sw.js` (registered by `OfflineBar` in AppShell): pages + GET API network-first with saved copy offline
+  (`hishab-pages-v1`, 250 max), `/_next/static` cache-first; RSC fetches fail offline so Next falls back to a full
+  load served from cache; main screens warmed every 30 min; cache cleared on logout / business switch.
+- Writes go through `post()` / `api()` → `sendJson()` (`src/lib/offline.ts`). Offline, only `op:"create"` on
+  `/api/documents`, `/api/payments`, `/api/cashbook` (expense/income) is queued in IndexedDB (`hishab-offline/outbox`,
+  tagged with business id); everything else returns OFFLINE_MSG. Callers handle `data.queued` (no id/number yet).
+- Replays send `x-offline-key`; `withOfflineKey()` (`src/lib/offlineKey.ts`, table `offline_ops`) returns the stored
+  reply for a repeated key, so an entry is never saved twice. Bump `VERSION` in sw.js when changing caching.
+
 ## Roles
 Owner | Admin | Partner | Staff. Permissions map module → actions in
 `business_members.permissions` (JSON). Owner/Admin see the audit log.

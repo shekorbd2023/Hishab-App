@@ -8,6 +8,8 @@ import { useT, applyTheme, readTheme, type ThemeChoice } from "./Providers";
 import { Icon, Dropdown, useOutside } from "./ui";
 import Shortcuts from "./Shortcuts";
 import Splash from "./Splash";
+import OfflineBar from "./OfflineBar";
+import { clearOfflineCache } from "@/lib/offline";
 
 type Biz = { id: string; name: string; role: string; logo?: string | null };
 export type Notice = { kind: "stock" | "reminder"; id: string; title: string; text: string; href: string };
@@ -138,10 +140,12 @@ export default function AppShell({
   function switchBiz(id: string) {
     document.cookie = `hishab_business=${id}; path=/; max-age=${60 * 60 * 24 * 60}`;
     try { sessionStorage.removeItem("hishab_splash"); } catch { /* ignore */ }
+    clearOfflineCache(); // saved pages belong to the previous business
     window.location.href = "/dashboard";
   }
   async function logout() {
     await fetch("/api/auth/logout", { method: "POST" });
+    clearOfflineCache();
     try { sessionStorage.removeItem("hishab_splash"); } catch { /* ignore */ }
     router.push("/login");
   }
@@ -270,7 +274,7 @@ export default function AppShell({
             )}
           </Dropdown>
         </header>
-        <main className="hs-main">{children}</main>
+        <main className="hs-main"><OfflineBar businessId={activeBusinessId} />{children}</main>
 
         {/* Phone bottom bar: the most-used screens one tap away. Hidden above 800px. */}
         <nav className="hs-bnav" aria-label="Quick navigation">

@@ -1,3 +1,4 @@
+import { withOfflineKey } from "@/lib/offlineKey";
 import { NextResponse } from "next/server";
 import { requireCtx, allowed, belongs } from "@/lib/auth";
 import { get, run } from "@/lib/db";
@@ -5,7 +6,7 @@ import { uid, nowIso } from "@/lib/util";
 import { logAudit } from "@/lib/audit";
 import { takeNumber, round2 } from "@/lib/actions";
 
-export async function POST(req: Request) {
+async function handlePost(req: Request) {
   const ctx = await requireCtx();
   if (!ctx) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   const bid = ctx.business.id;
@@ -60,3 +61,6 @@ export async function POST(req: Request) {
   }
   return NextResponse.json({ error: "Unknown op" }, { status: 400 });
 }
+
+
+export const POST = withOfflineKey(handlePost);

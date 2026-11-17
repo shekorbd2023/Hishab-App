@@ -234,6 +234,7 @@ export default function POSClient({ items, parties, accounts, settings, nextNo }
               doc_discount: disc, paid_amount: f.received, account_id: f.accountId,
             });
             if (!ok) return data.error || "Could not save the sale.";
+            if (data.queued) { clear(); setConfirm(false); toast("Sales Invoice অফলাইনে সেভ হয়েছে — নেট এলে নিজে থেকে সিঙ্ক হবে"); return null; }
             if (print) { router.push(`/doc/${data.id}?print=1${settings.print_type === "thermal" ? "&thermal=1" : ""}`); return null; }
             setCounter((data.number || counter) + 1);
             clear(); setConfirm(false);
