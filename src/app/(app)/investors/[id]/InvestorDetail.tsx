@@ -14,9 +14,10 @@ const LABEL: Record<string, string> = {
 // from the investor's side: + money the business holds for them, − money they took out
 const SIGN: Record<string, number> = { capital_in: 1, rollover_in: 1, profit_reinvested: 1, profit_paid: 0, principal_return: -1, rollover_out: -1 };
 
-export default function InvestorDetail({ canEdit, investor, list, moves, accounts, investors, schemes, business, today }: {
+export default function InvestorDetail({ canEdit, investor, list, moves, accounts, investors, schemes, business, today, committedPct }: {
   canEdit: boolean; investor: InvestorRow & { created_at: string }; list: Inv[]; moves: Move[]; accounts: Ref[]; investors: Ref[]; schemes: SchemeRow[];
   business: { name: string; phone: string | null; address: string | null }; today: string;
+ committedPct?: number;
 }) {
   const router = useRouter();
   const { toast, node } = useToast();
@@ -131,7 +132,7 @@ export default function InvestorDetail({ canEdit, investor, list, moves, account
 
       {modal?.k === "edit" && <InvestorForm initial={investor} onClose={() => setModal(null)} onSaved={() => done("Saved")} />}
       {modal?.k === "add" && <AddCapitalForm inv={modal.inv} accounts={accounts} onClose={() => setModal(null)} onSaved={() => done("Money added")} />}
-      {modal?.k === "new" && <InvestmentForm investors={investors} accounts={accounts} schemes={schemes} investorId={investor.id} onClose={() => setModal(null)} onSaved={() => done("Investment saved")} />}
+      {modal?.k === "new" && <InvestmentForm investors={investors} accounts={accounts} schemes={schemes} committedPct={committedPct} investorId={investor.id} onClose={() => setModal(null)} onSaved={() => done("Investment saved")} />}
       {modal?.k === "share" && <ShareProfit canEdit={canEdit} onClose={() => setModal(null)} onSaved={() => done("Profit share recorded")} />}
       {modal?.k === "roll" && <RollOverForm inv={modal.inv} accounts={accounts} schemes={schemes} onClose={() => setModal(null)} onSaved={() => done("Rolled over into a new term")} />}
       {modal?.k === "close" && <CloseForm inv={modal.inv} accounts={accounts} onClose={() => setModal(null)} onSaved={() => done("Principal paid back")} />}

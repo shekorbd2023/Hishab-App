@@ -155,8 +155,50 @@ export function InvestorForm({ initial, onClose, onSaved }: { initial?: Investor
 
 const TENURES = [3, 6, 12, 24, 36];
 
-export function InvestmentForm({ investors, accounts, schemes = [], investorId, onClose, onSaved, onNewInvestor }: {
-  investors: Ref[]; accounts: Ref[]; schemes?: SchemeRow[]; investorId?: string; onClose: () => void; onSaved: () => void; onNewInvestor?: () => void;
+/** "Valuation" helper: if Tk. `capital` of investment buys `pool`% of net profit, what % does this amount get? */
+function ValuationCalc({ amount, committed, onUse }: { amount: number; committed?: number; onUse: (pct: string) => void }) {
+  const load = () => { try { return JSON.parse(localStorage.getItem("hishab_valuation") || "null") as { pool: string; capital: string } | null; } catch { return null; } };
+  const [open, setOpen] = useState(false);
+  const [v, setV] = useState<{ pool: string; capital: string }>(() => (typeof window !== "undefined" && load()) || { pool: "50", capital: "600000" });
+  const set = (k: "pool" | "capital") => (ev: React.ChangeEvent<HTMLInputElement>) => {
+    const n = { ...v, [k]: ev.target.value }; setV(n);
+    try { localStorage.setItem("hishab_valuation", JSON.stringify(n)); } catch { /* private mode */ }
+  };
+  const pool = Number(v.pool) || 0, capital = Number(v.capital) || 0;
+  const pct = capital > 0 ? Math.round((amount / capital) * pool * 10000) / 10000 : 0;
+  const per1L = capital > 0 ? Math.round((100000 / capital) * pool * 100) / 100 : 0;
+  const after = committed !== undefined ? Math.round((committed + pct) * 100) / 100 : undefined;
+  const room = committed !== undefined ? Math.max(0, pool - committed) : undefined;
+  const maxAmt = room !== undefined && pool > 0 ? Math.floor((room / pool) * capital) : undefined;
+  if (!open) return <button type="button" className="btn" style={{ justifySelf: "start" }} onClick={() => setOpen(true)}>🧮 Valuation calculator · মূল্যায়ন দিয়ে % বের করুন</button>;
+  return (
+    <div className="card" style={{ padding: ".7rem .8rem", display: "grid", gap: ".5rem", fontSize: ".86rem" }}>
+      <div className="row" style={{ justifyContent: "space-between" }}><b>🧮 Valuation calculator</b><button type="button" className="btn" style={{ padding: ".1rem .5rem" }} onClick={() => setOpen(false)}>✕</button></div>
+      <div style={{ display: "flex", gap: ".4rem", alignItems: "center", flexWrap: "wrap" }}>
+        <span>Investors get</span>
+        <input className="input" style={{ width: 70 }} value={v.pool} onChange={set("pool")} inputMode="decimal" /><span>% of net profit for</span>
+        <span>Tk.</span><input className="input" style={{ width: 120 }} value={v.capital} onChange={set("capital")} inputMode="decimal" /><span>of investment</span>
+      </div>
+      <div className="sub">মানে প্রতি ১ লাখ টাকায় {per1L}% · মূল্যায়ন বাড়লে "of investment"-এর টাকা বাড়িয়ে দিন — একই টাকায় % কমবে।</div>
+      {amount > 0 && capital > 0 && (
+        <div className="row" style={{ justifyContent: "space-between", gap: ".5rem", flexWrap: "wrap" }}>
+          <span>{tk(amount)} → <b className="pos">{pct}%</b> of net profit</span>
+          <button type="button" className="btn btn-primary" onClick={() => onUse(String(pct))}>Use {pct}%</button>
+        </div>
+      )}
+      {committed !== undefined && (
+        <div className="sub">
+          Already given to investors: {Math.round(committed * 100) / 100}%{amount > 0 ? ` → after this: ${after}%` : ""} · room left within {pool}%: {Math.round((room || 0) * 100) / 100}%
+          {maxAmt !== undefined && <> (about {tk(maxAmt)} more at this valuation)</>}
+          {after !== undefined && after > pool + 0.0001 && <div style={{ color: "var(--red)", fontWeight: 600 }}>⚠ This goes over the {pool}% you set for investors.</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function InvestmentForm({ investors, accounts, schemes = [], investorId, onClose, onSaved, onNewInvestor, committedPct }: {
+  investors: Ref[]; accounts: Ref[]; schemes?: SchemeRow[]; investorId?: string; onClose: () => void; onSaved: () => void; onNewInvestor?: () => void; committedPct?: number;
 }) {
   const sc0 = schemes.find((x) => x.end_date >= today());
   const [f, setF] = useState({ investorId: investorId || investors[0]?.id || "", amount: "", startDate: sc0 ? (today() < sc0.start_date ? sc0.start_date : today()) : today(), months: sc0 ? 0 : 12, endDate: sc0 ? sc0.end_date : addMonths(today(), 12), sharePct: "", schemeId: sc0?.id || "", accountId: accounts[0]?.id || "", note: "" });
@@ -188,6 +230,7 @@ export function InvestmentForm({ investors, accounts, schemes = [], investorId, 
           <div />
         </div>
         <RulePicker schemes={schemes} schemeId={f.schemeId} sharePct={f.sharePct} onScheme={pickScheme} onPct={(v) => setF({ ...f, sharePct: v })} />
+        {!sc && <ValuationCalc amount={amt} committed={committedPct} onUse={(v) => setF({ ...f, sharePct: v })} />}
         {!sc && <F label="Tenure · মেয়াদ">
           <div style={{ display: "flex", gap: ".35rem", flexWrap: "wrap" }}>
             {TENURES.map((m) => <button key={m} type="button" className={`chip ${f.months === m ? "on" : ""}`} onClick={() => setMonths(m)}>{m < 12 ? `${m} months` : `${m / 12} year${m > 12 ? "s" : ""}`}</button>)}

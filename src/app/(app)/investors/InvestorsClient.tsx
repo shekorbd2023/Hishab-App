@@ -123,7 +123,7 @@ export default function InvestorsClient({ canEdit, list, investors, accounts, sc
 
       {modal === "investor" && <InvestorForm onClose={() => { setModal(backTo); setBackTo(null); }} onSaved={() => { const b = backTo; setBackTo(null); router.refresh(); if (b) setModal(b); else done("Investor added"); }} />}
       {modal === "scheme" && <SchemeForm initial={editScheme || undefined} onClose={() => setModal(null)} onSaved={() => done("Scheme saved")} />}
-      {modal === "investment" && <InvestmentForm investors={investors} accounts={accounts} schemes={schemes} onClose={() => setModal(null)} onSaved={() => done("Investment saved")} onNewInvestor={() => { setBackTo("investment"); setModal("investor"); }} />}
+      {modal === "investment" && <InvestmentForm investors={investors} accounts={accounts} schemes={schemes} committedPct={avgPct} onClose={() => setModal(null)} onSaved={() => done("Investment saved")} onNewInvestor={() => { setBackTo("investment"); setModal("investor"); }} />}
       {modal === "share" && <ShareProfit canEdit={canEdit} onClose={() => setModal(null)} onSaved={() => done("Profit share recorded")} />}
       {node}
     </div>
