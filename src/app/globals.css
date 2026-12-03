@@ -233,7 +233,7 @@ a { color: inherit; }
 .toast { position: fixed; bottom: 1.25rem; left: 50%; transform: translateX(-50%); background: var(--navy); color: #fff; padding: .6rem 1rem; border-radius: 8px; z-index: 120; font-size: 13px; box-shadow: var(--shadow-pop); }
 
 /* ---------- Splash ---------- */
-.splash { position: fixed; inset: 0; z-index: 200; background: var(--card); display: grid; place-items: center; animation: splashOut .4s ease 1.3s forwards; }
+.splash { position: fixed; inset: 0; z-index: 200; background: var(--card); display: grid; place-items: center; animation: splashOut .25s ease .45s forwards; pointer-events: none; }
 .splash .inner { display: grid; place-items: center; gap: .9rem; animation: splashIn .5s ease both; }
 @keyframes splashIn { from { opacity: 0; transform: scale(.94); } to { opacity: 1; transform: none; } }
 @keyframes splashOut { to { opacity: 0; visibility: hidden; } }
@@ -925,3 +925,28 @@ html[data-splash="seen"] .hs-splash { display: none; }
 @keyframes pl-run { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 @keyframes pl-in { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .pl-sk, .pl-bar::after { animation: none; } }
+
+/* ---------- Phone fixes (v0.6): nothing may be wider than the screen ----------
+   A single too-wide element made the whole page zoom out on phones (Dashboard, Parties, Accounts,
+   Backup, Expense). Grid/flex children may shrink, wide tables scroll inside their card. */
+@media (max-width: 1000px) { .db-grid { grid-template-columns: minmax(0, 1fr); } .db-grid > * { min-width: 0; } }
+@media (max-width: 900px) { .two-pane { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 800px) {
+  html, body { overflow-x: clip; }
+  .two-pane { margin: -.85rem -.75rem 0; }
+  .hs-main > * { max-width: 100%; }
+  .db-card, .card { min-width: 0; max-width: 100%; }
+  .db-card-h { flex-wrap: wrap; }
+  .db-card svg { max-width: 100%; height: auto; }
+  .card .row { flex-wrap: wrap; min-width: 0; }
+  .card .row > div { min-width: 0; overflow-wrap: anywhere; }
+  .pane-detail table.tbl, .card > table.tbl, .card table.tbl { display: block; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .pos-chips, .chips { overflow-x: auto; flex-wrap: nowrap; }
+  /* Screens with their own Save bar: no bottom bar, Save bar sits at the very bottom */
+  .hs-shell.no-bnav .hs-main { padding-bottom: calc(1rem + env(safe-area-inset-bottom)); }
+  .hs-shell.no-bnav .de-foot { bottom: 0; padding-bottom: calc(.7rem + env(safe-area-inset-bottom)); }
+  .de-foot .row, .de-foot > div { flex-wrap: wrap; min-width: 0; }
+  /* instant tap feedback */
+  a, button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
+  .btn:active, .hs-bnav a:active, .list-row:active { opacity: .7; }
+}

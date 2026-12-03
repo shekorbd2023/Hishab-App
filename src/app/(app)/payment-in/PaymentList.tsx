@@ -39,7 +39,7 @@ export default function PaymentList({ kind, rows, parties, accounts, nextNumber 
   }, [rows, q, acc, range, sort]);
   const total = shown.reduce((a, r) => a + r.amount, 0);
   const label = isIn ? "Payment In" : "Payment Out";
-  const closeAdd = () => { setAdding(false); if (sp.get("new")) router.replace(pathname); };
+  const closeAdd = () => { setAdding(false); if (sp.get("new")) window.history.replaceState(null, "", pathname); };
 
   return (
     <div>

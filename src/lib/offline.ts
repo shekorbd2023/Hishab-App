@@ -64,6 +64,14 @@ function labelOf(url: string, b: Record<string, unknown>): string {
   return `${KIND_LABEL[kind] || url.replace("/api/", "")}${amount ? ` · Tk. ${Math.round(amount).toLocaleString("en-US")}` : ""}${b.date ? ` · ${b.date}` : ""}`;
 }
 
+/** Called after every successful save (AppShell sets it to router.refresh), so screens kept in the
+ * in-app page cache (next.config staleTimes) never show numbers from before the save. */
+let afterWrite: (() => void) | null = null;
+let writeSeq = 0;
+export function setAfterWrite(fn: (() => void) | null) { afterWrite = fn; }
+/** Goes up by one after every successful save (AppShell uses it to refresh screens restored by Back). */
+export const getWriteSeq = () => writeSeq;
+
 export function isOffline() { return typeof navigator !== "undefined" && navigator.onLine === false; }
 
 /**
@@ -87,7 +95,9 @@ export async function sendJson<T>(url: string, body: Record<string, unknown>): P
   }
   let data = {} as T & { error?: string };
   try { data = await res.json(); } catch { /* ignore */ }
-  return { ok: res.ok && !data.error, status: res.status, data };
+  const ok = res.ok && !data.error;
+  if (ok) { writeSeq++; try { afterWrite?.(); } catch { /* ignore */ } }
+  return { ok, status: res.status, data };
 }
 
 let syncing = false;
@@ -106,7 +116,7 @@ export async function flushOutbox(): Promise<number> {
       } catch { break; } // still no network: try again later, keep order
       let data: { error?: string } = {};
       try { data = await res.json(); } catch { /* ignore */ }
-      if (res.ok && !data.error) { await removeEntry(e.key); done++; continue; }
+      if (res.ok && !data.error) { await removeEntry(e.key); done++; writeSeq++; continue; }
       if (res.status === 401) break; // signed out: keep everything until they sign in
       await put({ ...e, status: "failed", error: data.error || `Server replied ${res.status}` });
     }

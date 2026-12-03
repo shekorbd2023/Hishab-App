@@ -1,7 +1,7 @@
 "use client";
 // Karbar Expense / Other Income list: search, All Category, All Payment Modes, date, Sort By; itemised Add/Edit dialog.
-import { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { DateFilter, FilterSelect, Icon, Modal, SearchBox, SortMenu, post, rangeFor, useToast, type DateRange } from "./ui";
 import { fmtDate, tk, TODAY } from "@/lib/format";
 import { downloadCsv } from "@/lib/clientUtil";
@@ -23,6 +23,13 @@ export default function CashbookClient({ kind, rows, accounts, categories, nextN
   const [open, setOpen] = useState<null | "new" | CashRow>(null);
   const [del, setDel] = useState<CashRow | null>(null);
   const [cats, setCats] = useState(categories);
+  // "+" in the phone bottom bar opens the add dialog with ?new=1
+  const sp = useSearchParams();
+  const pathname = usePathname();
+  useEffect(() => {
+    // drop ?new=1 without a server round trip (router.replace reloads the page when offline)
+    if (sp.get("new") === "1") { setOpen("new"); window.history.replaceState(null, "", pathname); }
+  }, [sp, pathname, router]);
 
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
@@ -89,7 +96,7 @@ export default function CashbookClient({ kind, rows, accounts, categories, nextN
           <tbody>
             {shown.map((r) => (
               <tr key={r.id} className="clickable" onClick={() => setOpen(r)}>
-                <td className="dl-no">#{r.number}</td>
+                <td className="dl-no">{r.number ? `#${r.number}` : "—"}</td>
                 <td>{r.category || <span className="text-muted">--</span>}
                   {r.lines.length > 0 && <div className="sub">{r.lines.map((l) => l.name).join(", ")}</div>}</td>
                 <td>{fmtDate(r.date)}</td>

@@ -1,7 +1,7 @@
 "use client";
 // Karbar-style app shell: collapsible sidebar (business switcher + nav sections with inline submenus),
 // sticky top bar (language, shortcuts, notifications, theme, profile), splash and keyboard shortcuts.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useT, applyTheme, readTheme, type ThemeChoice } from "./Providers";
@@ -9,7 +9,7 @@ import { Icon, Dropdown, useOutside } from "./ui";
 import Shortcuts from "./Shortcuts";
 import Splash from "./Splash";
 import OfflineBar from "./OfflineBar";
-import { clearOfflineCache } from "@/lib/offline";
+import { clearOfflineCache, getWriteSeq, setAfterWrite } from "@/lib/offline";
 
 type Biz = { id: string; name: string; role: string; logo?: string | null };
 export type Notice = { kind: "stock" | "reminder"; id: string; title: string; text: string; href: string };
@@ -82,6 +82,24 @@ const SECTIONS: { title: string; items: NavEntry[] }[] = [
   },
 ];
 
+/** Bottom-bar "+" follows the section you are in (purchase → new purchase bill, expense → new expense …). */
+function quickAdd(path: string): { href: string; label: string } {
+  const on = (...ps: string[]) => ps.some((p) => path === p || path.startsWith(p + "/"));
+  if (on("/purchase")) return { href: "/documents/new?kind=purchase_bill", label: "New Purchase Bill" };
+  if (on("/purchase-return")) return { href: "/documents/new?kind=purchase_return", label: "New Purchase Return" };
+  if (on("/payment-out")) return { href: "/payment-out?new=1", label: "New Payment Out" };
+  if (on("/payment-in")) return { href: "/payment-in?new=1", label: "New Payment In" };
+  if (on("/quotations")) return { href: "/documents/new?kind=quotation", label: "New Quotation" };
+  if (on("/sales-return")) return { href: "/documents/new?kind=sales_return", label: "New Sales Return" };
+  if (on("/expense")) return { href: "/expense?new=1", label: "New Expense" };
+  if (on("/income")) return { href: "/income?new=1", label: "New Income" };
+  if (on("/parties")) return { href: "/parties?new=1", label: "New Party" };
+  if (on("/inventory")) return { href: "/inventory/add", label: "New Item" };
+  return { href: "/documents/new?kind=sales_invoice", label: "New Sale" };
+}
+/** Screens with their own Save bar: the bottom bar is hidden there so it can't be tapped by mistake. */
+const hideBottomBar = (path: string) => path.startsWith("/documents/") || path === "/pos" || path.startsWith("/inventory/add") || /^\/inventory\/[^/]+\/edit/.test(path);
+
 const matches = (path: string, href: string) => path === href || path.startsWith(href + "/");
 const leafActive = (path: string, n: NavLeaf) => matches(path, n.href) || (n.also || []).some((a) => matches(path, a));
 
@@ -149,10 +167,60 @@ export default function AppShell({
     try { sessionStorage.removeItem("hishab_splash"); } catch { /* ignore */ }
     router.push("/login");
   }
+  // Every save clears the in-app page cache, so going back to a list shows the new entry at once.
+  useEffect(() => { setAfterWrite(() => router.refresh()); return () => setAfterWrite(null); }, [router]);
+  // Back/forward shows a screen from memory. If something was saved since that screen was last shown,
+  // reload its data — otherwise the list looked as if the new bill was not saved (and got entered twice).
+  const seenAt = useRef(new Map<string, number>());
+  useEffect(() => {
+    const seq = getWriteSeq();
+    const prev = seenAt.current.get(pathname);
+    if (prev !== undefined && prev < seq) router.refresh();
+    seenAt.current.set(pathname, seq);
+  }, [pathname, router]);
+
+  const add = quickAdd(pathname);
+  const [exitHint, setExitHint] = useState(false);
+
+  // Android app (Capacitor): the phone's Back button closes what is open, then goes to the previous
+  // screen, and only leaves the app from the Dashboard after a second press (it used to exit at once).
+  const drawerRef = useRef(drawer);
+  drawerRef.current = drawer;
+  const pathRef = useRef(pathname);
+  pathRef.current = pathname;
+  useEffect(() => {
+    type Cap = { isNativePlatform?: () => boolean; Plugins?: { App?: {
+      addListener: (e: string, f: () => void) => Promise<{ remove: () => void }> | { remove: () => void }; exitApp: () => void; } } };
+    const cap = (window as unknown as { Capacitor?: Cap }).Capacitor;
+    const App = cap?.Plugins?.App;
+    if (!cap?.isNativePlatform?.() || !App) return;
+    let lastBack = 0;
+    let handle: { remove: () => void } | null = null;
+    let gone = false;
+    const onBack = () => {
+      if (document.querySelector(".modal-back, .menu")) {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        return;
+      }
+      if (drawerRef.current) { setDrawer(false); return; }
+      const path = pathRef.current;
+      if (path !== "/dashboard") {
+        if (window.history.length > 1) router.back(); else router.replace("/dashboard");
+        return;
+      }
+      if (Date.now() - lastBack < 2000) { App.exitApp(); return; }
+      lastBack = Date.now();
+      setExitHint(true);
+      setTimeout(() => setExitHint(false), 2000);
+    };
+    Promise.resolve(App.addListener("backButton", onBack)).then((h) => { if (gone) h.remove(); else handle = h; }).catch(() => {});
+    return () => { gone = true; handle?.remove(); };
+  }, [router]);
+
   function pickTheme(c: ThemeChoice) { applyTheme(c); setTheme(c); }
 
   return (
-    <div className={`hs-shell ${mini ? "mini" : ""} ${drawer ? "drawer" : ""}`}>
+    <div className={`hs-shell ${mini ? "mini" : ""} ${drawer ? "drawer" : ""} ${hideBottomBar(pathname) ? "no-bnav" : ""}`}>
       <Splash businessName={businessName} businessLogo={businessLogo} />
       <Shortcuts open={scOpen} setOpen={setScOpen} toggleSidebar={toggleSidebar} />
 
@@ -275,15 +343,18 @@ export default function AppShell({
           </Dropdown>
         </header>
         <main className="hs-main"><OfflineBar businessId={activeBusinessId} />{children}</main>
+        {exitHint && <div className="toast" role="status">অ্যাপ থেকে বের হতে আবার Back চাপুন</div>}
 
         {/* Phone bottom bar: the most-used screens one tap away. Hidden above 800px. */}
+        {!hideBottomBar(pathname) && (
         <nav className="hs-bnav" aria-label="Quick navigation">
           <Link href="/dashboard" className={pathname.startsWith("/dashboard") ? "on" : ""}><Icon name="grid" size={20} /><span>{t("dashboard")}</span></Link>
-          <Link href="/sales-invoices" className={pathname === "/sales-invoices" ? "on" : ""}><Icon name="tag" size={20} /><span>{t("sales")}</span></Link>
-          <Link href="/sales-invoices/create" className="hs-bnav-add" aria-label={t("add_sales")}><Icon name="plus" size={24} stroke={2.4} /></Link>
+          <Link href="/sales-invoices" className={pathname.startsWith("/sales-invoices") ? "on" : ""}><Icon name="tag" size={20} /><span>{t("sales")}</span></Link>
+          <Link href={add.href} className="hs-bnav-add" aria-label={add.label} title={add.label}><Icon name="plus" size={24} stroke={2.4} /></Link>
           <Link href="/parties" className={pathname.startsWith("/parties") ? "on" : ""}><Icon name="users" size={20} /><span>{t("parties")}</span></Link>
           <Link href="/inventory" className={pathname.startsWith("/inventory") ? "on" : ""}><Icon name="box" size={20} /><span>{t("inventory")}</span></Link>
         </nav>
+        )}
       </div>
     </div>
   );

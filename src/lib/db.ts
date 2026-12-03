@@ -1,6 +1,7 @@
 import path from "node:path";
 import fs from "node:fs";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash } from "node:crypto";
 import { createClient, type Client, type InStatement, type Transaction } from "@libsql/client";
 import { SCHEMA_SQL, MIGRATIONS } from "./schema";
 
@@ -44,12 +45,24 @@ function ready(): Promise<void> {
   return _ready;
 }
 
+/** Changes whenever the schema, a migration or a data fix changes. Bump DATA_FIX_VERSION with runDataFixes. */
+const DATA_FIX_VERSION = 1;
+let _schemaTag = "";
+const schemaTag = () => (_schemaTag ||= createHash("sha1").update(SCHEMA_SQL + JSON.stringify(MIGRATIONS) + DATA_FIX_VERSION).digest("hex"));
+
 async function init() {
   const c = client();
   if (!remoteUrl && !isBuild) {
     for (const p of ["PRAGMA busy_timeout = 15000", "PRAGMA journal_mode = WAL"]) { try { await c.execute(p); } catch { /* ignore */ } }
   }
   try { await c.execute("PRAGMA foreign_keys = ON"); } catch { /* ignore */ }
+  // Fast cold start: when this exact schema was already applied, skip the ~100 CREATE/ALTER statements.
+  if (!isBuild) {
+    try {
+      const r = await c.execute({ sql: "SELECT v FROM app_meta WHERE k = 'schema'", args: [] });
+      if (r.rows[0] && String((r.rows[0] as unknown as { v: string }).v) === schemaTag()) return;
+    } catch { /* table missing on older databases: full setup below */ }
+  }
   // Migrate older databases BEFORE running the schema (new indexes reference new columns).
   // One round trip for every table's columns (was one PRAGMA per migration → ~35 round trips per cold start).
   const have = new Map<string, Set<string>>();
@@ -66,7 +79,15 @@ async function init() {
     try { await c.execute(`ALTER TABLE ${table} ADD COLUMN ${col} ${ddl}`); } catch { /* ignore */ }
   }
   await c.executeMultiple(SCHEMA_SQL);
-  if (!isBuild) await runDataFixes(c);
+  if (!isBuild) {
+    await runDataFixes(c);
+    try {
+      await c.batch([
+        "CREATE TABLE IF NOT EXISTS app_meta (k TEXT PRIMARY KEY, v TEXT)",
+        { sql: "INSERT INTO app_meta (k, v) VALUES ('schema', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v", args: [schemaTag()] },
+      ], "write");
+    } catch { /* next cold start just runs the full setup again */ }
+  }
 }
 
 /* ---- One-time data fixes, tracked with PRAGMA user_version -------------------

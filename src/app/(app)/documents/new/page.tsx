@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { requireCtx } from "@/lib/auth";
+import { par } from "@/lib/db";
 import { editorData, editorSettings, peekNextNumber } from "@/lib/editorData";
 import DocumentEditor from "@/components/DocumentEditor";
 import { isDocKind, KIND } from "../kinds";
@@ -17,7 +18,8 @@ export default async function NewDocument({ searchParams }: { searchParams: Prom
   const sp = await searchParams;
   const kind = isDocKind(sp.kind) ? sp.kind : "sales_invoice";
   const bid = ctx.business.id;
-  const { parties, items, accounts } = (await editorData(bid));
+  const [{ parties, items, accounts }, settings, nextNumber] = await par(
+    () => editorData(bid), () => editorSettings(bid, kind), () => peekNextNumber(bid, kind));
   return (
     <DocumentEditor
       key={kind}
@@ -25,8 +27,8 @@ export default async function NewDocument({ searchParams }: { searchParams: Prom
       parties={parties}
       items={items}
       accounts={accounts}
-      settings={(await editorSettings(bid, kind))}
-      nextNumber={(await peekNextNumber(bid, kind))}
+      settings={settings}
+      nextNumber={nextNumber}
       initialPartyId={sp.party && parties.some((p) => p.id === sp.party) ? sp.party : null}
     />
   );
