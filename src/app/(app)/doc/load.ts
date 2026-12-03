@@ -7,16 +7,17 @@ import type { Letterhead, InvoiceData, InvoiceLine } from "@/components/InvoiceD
 import type { ReceiptData } from "@/components/ReceiptDocument";
 
 export async function loadLetterhead(bid: string, s: BizSettings): Promise<Letterhead> {
-  const b = (await get<{ name: string; logo: string | null; phone: string | null; email: string | null; address: string | null; district: string | null; reg_no: string | null }>(
-      "SELECT name, logo, phone, email, address, district, reg_no FROM businesses WHERE id = ?", [bid]
-    ));
+  const needAcc = s.show_bank_account && !s.bank_account_text?.trim();
+  const [b, acc] = await par(
+    () => get<{ name: string; logo: string | null; phone: string | null; email: string | null; address: string | null; district: string | null; reg_no: string | null }>(
+      "SELECT name, logo, phone, email, address, district, reg_no FROM businesses WHERE id = ?", [bid]),
+    () => (needAcc ? get<{ name: string; bank_name: string | null; holder: string | null; account_no: string | null }>(
+      "SELECT name, bank_name, holder, account_no FROM accounts WHERE business_id = ? AND type = 'bank' AND account_no IS NOT NULL AND account_no != '' ORDER BY created_at LIMIT 1", [bid]) : Promise.resolve(undefined)),
+  );
   let bank: string | null = null;
   if (s.show_bank_account) {
     if (s.bank_account_text?.trim()) bank = s.bank_account_text.trim();
     else {
-      const acc = (await get<{ name: string; bank_name: string | null; holder: string | null; account_no: string | null }>(
-              "SELECT name, bank_name, holder, account_no FROM accounts WHERE business_id = ? AND type = 'bank' AND account_no IS NOT NULL AND account_no != '' ORDER BY created_at LIMIT 1", [bid]
-            ));
       if (acc) bank = [acc.bank_name || acc.name, acc.holder ? `A/C Name: ${acc.holder}` : "", `A/C No: ${acc.account_no}`].filter(Boolean).join("\n");
     }
   }
@@ -60,13 +61,12 @@ function balanceAround(rows: Awaited<ReturnType<typeof partyLedger>>, key: strin
 }
 
 export async function loadInvoice(bid: string, id: string): Promise<{ data: InvoiceData; settings: BizSettings; letterhead: Letterhead; partyPhone: string | null; partyId: string | null } | null> {
-  const d = (await get<{
+  const [d, s] = await par(() => get<{
       id: string; kind: string; number: number; date: string; due_date: string | null; notes: string | null; subtotal: number;
       discount_total: number; tax_total: number; total: number; status: string; payment_mode: string | null; party_id: string | null;
       charges: string | null; round_off: number; doc_discount: number; account_id: string | null; created_at: string;
-    }>("SELECT * FROM documents WHERE id = ? AND business_id = ?", [id, bid]));
+    }>("SELECT * FROM documents WHERE id = ? AND business_id = ?", [id, bid]), () => getSettings(bid));
   if (!d) return null;
-  const s = (await getSettings(bid));
   const showBal = s.show_party_balance && d.party_id && d.kind !== "quotation";
   const [letterhead, party, rows, received, account, payRows, ledger] = await par(
     () => loadLetterhead(bid, s),
@@ -126,18 +126,20 @@ export async function loadInvoice(bid: string, id: string): Promise<{ data: Invo
 }
 
 export async function loadReceipt(bid: string, id: string): Promise<{ data: ReceiptData; settings: BizSettings; letterhead: Letterhead; raw: PaymentRow } | null> {
-  const p = (await get<PaymentRow & { created_at: string }>(
+  const [p, s] = await par(() => get<PaymentRow & { created_at: string }>(
       "SELECT id, kind, number, party_id, account_id, document_id, amount, date, mode, note, images, is_auto, created_at FROM payments WHERE id = ? AND business_id = ?", [id, bid]
-    ));
+    ), () => getSettings(bid));
   if (!p) return null;
-  const s = (await getSettings(bid));
-  const letterhead = (await loadLetterhead(bid, s));
-  const party = p.party_id ? (await get<{ name: string; phone: string | null; address: string | null }>("SELECT name, phone, address FROM parties WHERE id = ?", [p.party_id])) : null;
-  const account = p.account_id ? (await get<{ name: string }>("SELECT name FROM accounts WHERE id = ?", [p.account_id])) : null;
-  const doc = p.document_id ? (await get<{ kind: string; number: number }>("SELECT kind, number FROM documents WHERE id = ?", [p.document_id])) : null;
+  const [letterhead, party, account, doc, ledger] = await par(
+    () => loadLetterhead(bid, s),
+    () => (p.party_id ? get<{ name: string; phone: string | null; address: string | null }>("SELECT name, phone, address FROM parties WHERE id = ?", [p.party_id]) : Promise.resolve(undefined)),
+    () => (p.account_id ? get<{ name: string }>("SELECT name FROM accounts WHERE id = ?", [p.account_id]) : Promise.resolve(undefined)),
+    () => (p.document_id ? get<{ kind: string; number: number }>("SELECT kind, number FROM documents WHERE id = ?", [p.document_id]) : Promise.resolve(undefined)),
+    () => (s.show_party_balance && p.party_id ? partyLedger(bid, p.party_id) : Promise.resolve(null)),
+  );
   let before: number | null = null, after: number | null = null;
-  if (s.show_party_balance && p.party_id) {
-    const b = balanceAround(await partyLedger(bid, p.party_id), "p" + p.id);
+  if (ledger) {
+    const b = balanceAround(ledger, "p" + p.id);
     if (b) { before = b.before; after = b.after; }
   }
   const data: ReceiptData = {
@@ -163,12 +165,12 @@ export type PaymentRow = {
 
 /** Parties (with live balance) and accounts for the PaymentDialog pickers. */
 export async function paymentPickers(bid: string) {
-  const bal = (await partyBalances(bid));
-  const parties = (await all<{ id: string; name: string; phone: string | null; type: string }>(
-      "SELECT id, name, phone, type FROM parties WHERE business_id = ? ORDER BY name COLLATE NOCASE", [bid]
-    )).map((p) => ({ ...p, balance: Math.round((bal[p.id] ?? 0) * 100) / 100 }));
-  const accounts = (await all<{ id: string; name: string; type: string }>(
-      "SELECT id, name, type FROM accounts WHERE business_id = ? ORDER BY created_at", [bid]
-    ));
+  const [bal, partyRows, accounts] = await par(
+    () => partyBalances(bid),
+    () => all<{ id: string; name: string; phone: string | null; type: string }>(
+      "SELECT id, name, phone, type FROM parties WHERE business_id = ? ORDER BY name COLLATE NOCASE", [bid]),
+    () => all<{ id: string; name: string; type: string }>("SELECT id, name, type FROM accounts WHERE business_id = ? ORDER BY created_at", [bid]),
+  );
+  const parties = partyRows.map((p) => ({ ...p, balance: Math.round((bal[p.id] ?? 0) * 100) / 100 }));
   return { parties, accounts };
 }

@@ -1,5 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { requireCtx } from "@/lib/auth";
+import { par } from "@/lib/db";
 import { editorData, editorSettings, loadDocForEdit } from "@/lib/editorData";
 import DocumentEditor from "@/components/DocumentEditor";
 import { isDocKind } from "../../kinds";
@@ -12,9 +13,9 @@ export default async function EditDocument({ params }: { params: Promise<{ id: s
   if (!ctx) redirect("/login");
   const { id } = await params;
   const bid = ctx.business.id;
-  const doc = (await loadDocForEdit(bid, id));
+  const [doc, { parties, items, accounts }] = await par(() => loadDocForEdit(bid, id), () => editorData(bid));
   if (!doc || !isDocKind(doc.kind)) notFound();
-  const { parties, items, accounts } = (await editorData(bid));
+  const settings = await editorSettings(bid, doc.kind);
   return (
     <DocumentEditor
       key={doc.id}
@@ -22,7 +23,7 @@ export default async function EditDocument({ params }: { params: Promise<{ id: s
       parties={parties}
       items={items}
       accounts={accounts}
-      settings={(await editorSettings(bid, doc.kind))}
+      settings={settings}
       nextNumber={doc.number}
       doc={doc}
     />

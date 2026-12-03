@@ -115,13 +115,16 @@ export default function DocumentEditor({
 
   /* ---------- pickers ---------- */
   const partyOpts = useMemo<PickOption[]>(() => {
-    const o: PickOption[] = allParties.map((p) => ({
+    // Suppliers first on purchase bills, customers first on sales (was always alphabetical, customers mixed in).
+    const want = meta.partyType;
+    const sorted = [...allParties].sort((a, b) => Number(b.type === want) - Number(a.type === want));
+    const o: PickOption[] = sorted.map((p) => ({
       id: p.id, label: p.name, sub: p.phone || (p.type === "supplier" ? "Supplier" : "Customer"),
       right: tk(Math.abs(p.balance)), rightTone: p.balance > 0.004 ? "pos" : p.balance < -0.004 ? "neg" : undefined,
     }));
     if (allowCash) o.unshift({ id: CASH, label: meta.cashLabel, sub: "Walk-in customer" });
     return o;
-  }, [allParties, allowCash, meta.cashLabel]);
+  }, [allParties, allowCash, meta.cashLabel, meta.partyType]);
   const itemOpts = useMemo<PickOption[]>(() => items.map((it) => ({
     id: it.id, label: it.name,
     sub: `${it.type === "Service" ? "Service" : `Stock: ${fmtQty(it.stock)} ${(it.unit || "").toUpperCase()}`}${it.code ? ` · ${it.code}` : ""}`,

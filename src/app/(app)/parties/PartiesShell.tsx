@@ -59,7 +59,7 @@ export default function PartiesShell({ parties, categories, children }: { partie
 
   function closeAdd() {
     setAdding(false);
-    if (sp.get("new")) router.replace(pathname);
+    if (sp.get("new")) window.history.replaceState(null, "", pathname);
   }
 
   return (

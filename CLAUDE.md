@@ -58,6 +58,11 @@ sales/purchase, POS, accounts, expenses, reports). Bilingual EN/BN, BDT (`Tk.`).
 - Writes go through `post()` / `api()` → `sendJson()` (`src/lib/offline.ts`). Offline, only `op:"create"` on
   `/api/documents`, `/api/payments`, `/api/cashbook` (expense/income) is queued in IndexedDB (`hishab-offline/outbox`,
   tagged with business id); everything else returns OFFLINE_MSG. Callers handle `data.queued` (no id/number yet).
+- v0.6: saving a page also saves every `/_next/static` file it mentions (`cacheAssets` in sw.js) — without that,
+  saved pages opened offline but crashed ("Loading chunk failed"). Slow network: with a saved copy the SW waits
+  only 4 s, then shows it and OfflineBar says "saved copy" (asks the SW via `stale?` message). `?new=1` falls back to
+  the saved list page. Use `window.history.replaceState` (not `router.replace`) to drop query params — router
+  calls reload the page when offline.
 - Replays send `x-offline-key`; `withOfflineKey()` (`src/lib/offlineKey.ts`, table `offline_ops`) returns the stored
   reply for a repeated key, so an entry is never saved twice. Bump `VERSION` in sw.js when changing caching.
 
@@ -89,9 +94,24 @@ Android → Capacitor wrapper loads the site (`capacitor-wrapper/capacitor.confi
   "change password without the current one" (settings `op: account`) work ONLY for local requests
   (`isLocalRequest`: Host, x-forwarded-host and every x-forwarded-for entry must be loopback — Next fills those itself for direct local requests) — never on the web deploy.
 
+## Speed / navigation (v0.6)
+- `next.config.ts` `staleTimes.dynamic = 30`: re-opening a screen within 30 s is instant. Every successful
+  `sendJson()` write calls `router.refresh()` (AppShell → `setAfterWrite`) and bumps `getWriteSeq()`; AppShell
+  refreshes a screen restored by Back if a save happened since it was shown. Writes MUST go through `post()`/`api()`.
+- Cold start: `db.ts` skips the schema/migrations when `app_meta.schema` equals the hash of SCHEMA_SQL+MIGRATIONS+
+  DATA_FIX_VERSION (bump DATA_FIX_VERSION when adding a data fix).
+- `createDocument` inserts all lines in one multi-row INSERT and sets status directly (no extra round trips).
+- Splash ≤0.75 s. Picker `autoFocus` is ignored on phones (no keyboard popping over the form).
+
 ## Mobile layout (v0.3.2)
 - ≤800px: sidebar is an off-canvas drawer (`.hs-shell.drawer`, closed by default, closes on route change);
   the desktop "mini" preference is ignored on phones. Bottom quick bar `.hs-bnav` (Dashboard, Sales, +, Parties, Inventory).
+  The "+" follows the section (`quickAdd()` in AppShell: purchase → new purchase bill, expense → `?new=1` …).
+  The bar is hidden on screens with their own Save bar (`hideBottomBar()`: /documents/*, /pos, item add/edit).
+- Android Back (Capacitor `@capacitor/app`, handled in AppShell): closes modal/menu → drawer → previous screen;
+  exits only from Dashboard after a second press. Needs the APK rebuilt (Build Android APK workflow).
+- Nothing may be wider than the phone: grid/flex children need `minmax(0,1fr)` / `min-width:0`, or the whole
+  page zooms out. See "Phone fixes (v0.6)" at the end of globals.css.
 - ≤640px: `.m-hide` hides secondary columns/buttons; document lists (`.dl-tbl`) and bill lines (`.de-tbl`)
   render as cards via CSS grid-template-areas — keep the `dl-*` / `de-*` cell classes when editing those tables.
 

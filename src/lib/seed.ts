@@ -120,15 +120,18 @@ export async function seedDemo(businessId: string, userId: string, userName: str
   const expCats = ["Rent", "Utilities", "Transport", "Salary"];
   for (let i = 0; i < 6; i++) {
     (await run(
-            "INSERT INTO expenses (id, business_id, category, account_id, amount, date, note, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
-            [uid(), businessId, expCats[i % expCats.length], accounts["Cash"], 500 + i * 250, daysAgo(30 - i * 4), "Monthly", userName, now]
+            "INSERT INTO expenses (id, business_id, number, category, account_id, amount, date, note, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+            [uid(), businessId, i + 1, expCats[i % expCats.length], accounts["Cash"], 500 + i * 250, daysAgo(30 - i * 4), "Monthly", userName, now]
           ));
   }
   // Other income
   (await run(
-        "INSERT INTO incomes (id, business_id, category, account_id, amount, date, note, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
-        [uid(), businessId, "Commission", accounts["Bkash"], 1200, daysAgo(10), "Referral", userName, now]
+        "INSERT INTO incomes (id, business_id, number, category, account_id, amount, date, note, created_by, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+        [uid(), businessId, 1, "Commission", accounts["Bkash"], 1200, daysAgo(10), "Referral", userName, now]
       ));
+  // demo expense/income numbers continue from here (they showed "#0" before)
+  (await run("INSERT INTO counters (business_id, kind, value) VALUES (?,?,?) ON CONFLICT DO NOTHING", [businessId, "expense", 6]));
+  (await run("INSERT INTO counters (business_id, kind, value) VALUES (?,?,?) ON CONFLICT DO NOTHING", [businessId, "income", 1]));
 
   // A reminder
   const remDate = new Date();

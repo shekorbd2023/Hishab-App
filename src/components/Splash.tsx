@@ -13,7 +13,7 @@ export default function Splash({ businessName, businessLogo }: { businessName: s
       try { seen.current = !!sessionStorage.getItem(KEY); sessionStorage.setItem(KEY, "1"); } catch { seen.current = false; }
     }
     if (seen.current) { setGone(true); return; }
-    const t = setTimeout(() => setGone(true), 1800);
+    const t = setTimeout(() => setGone(true), 750); // was 1.8 s on every app open — felt slow
     return () => clearTimeout(t);
   }, []);
   if (gone) return null;

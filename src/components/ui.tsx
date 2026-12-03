@@ -356,6 +356,12 @@ export function Picker({
   const [q, setQ] = useState("");
   const [hi, setHi] = useState(0);
   const ref = useOutside<HTMLDivElement>(open, () => setOpen(false));
+  // Focus on open — but not on phones, where it would pop the keyboard and a list over the whole form.
+  const inputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (autoFocus && !window.matchMedia("(max-width: 800px)").matches) inputRef.current?.focus();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const shown = useMemo(() => {
     const s = q.trim().toLowerCase();
     const list = s ? options.filter((o) => o.label.toLowerCase().includes(s) || (o.sub || "").toLowerCase().includes(s)) : options;
@@ -366,7 +372,7 @@ export function Picker({
   return (
     <div ref={ref} style={{ position: "relative", width: width || "100%" }}>
       <input
-        className="input" value={display} placeholder={placeholder} autoFocus={autoFocus}
+        ref={inputRef} className="input" value={display} placeholder={placeholder}
         onFocus={() => { setOpen(true); setQ(allowFree && !cur ? freeText || "" : ""); setHi(0); }}
         onChange={(e) => { setQ(e.target.value); setOpen(true); setHi(0); if (allowFree) { onFreeText?.(e.target.value); if (cur) onChange(null); } }}
         onKeyDown={(e) => {

@@ -121,20 +121,33 @@ export async function takeNumber(businessId: string, kind: string, manual?: numb
   return nextDocNumber(businessId, kind);
 }
 
+/** All bill lines in one INSERT (was one database round trip per line). Order is kept (rowid). */
 async function insertLines(documentId: string, lines: LineInput[]) {
-  for (const l of lines) {
-    (await run(
-            `INSERT INTO doc_items (id, document_id, item_id, name, qty, rate, discount_type, discount_value, tax_rate, amount, unit)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-            [
-              uid(), documentId, l.itemId ?? null, l.name, l.qty, l.rate,
-              l.discountType ?? "flat", l.discountValue ?? 0, l.taxRate ?? 0, lineAmount(l), l.unit ?? null,
-            ]
-          ));
+  const CHUNK = 200; // 11 values per line, well under SQLite's variable limit
+  for (let i = 0; i < lines.length; i += CHUNK) {
+    const part = lines.slice(i, i + CHUNK);
+    const params: unknown[] = [];
+    for (const l of part) {
+      params.push(uid(), documentId, l.itemId ?? null, l.name, l.qty, l.rate,
+        l.discountType ?? "flat", l.discountValue ?? 0, l.taxRate ?? 0, lineAmount(l), l.unit ?? null);
+    }
+    await run(
+      `INSERT INTO doc_items (id, document_id, item_id, name, qty, rate, discount_type, discount_value, tax_rate, amount, unit)
+       VALUES ${part.map(() => "(?,?,?,?,?,?,?,?,?,?,?)").join(",")}`,
+      params,
+    );
   }
 }
 
-async function insertAutoPayment(input: CreateDocInput, documentId: string, amount: number) {
+/** Same rule as refreshDocStatus, for when the paid amount is already known. */
+function statusFor(paid: number, total: number): string {
+  if (paid >= total - 1e-6 && total > 0) return "paid";
+  if (paid > 0) return "partial";
+  if (total === 0) return "paid";
+  return "unpaid";
+}
+
+async function insertAutoPayment(input: CreateDocInput, documentId: string, amount: number, mode?: string | null) {
   if (!amount || amount <= 0 || input.kind === "quotation") return;
   const kind = payKindFor(input.kind);
   (await run(
@@ -142,16 +155,21 @@ async function insertAutoPayment(input: CreateDocInput, documentId: string, amou
      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         [
           uid(), input.businessId, kind, input.partyId ?? null, input.accountId ?? null, documentId,
-          amount, input.date, input.paymentMode ?? (await accountName(input.accountId)), null, 0, 1, input.createdBy ?? null, nowIso(),
+          amount, input.date, input.paymentMode ?? (mode !== undefined ? mode : await accountName(input.accountId)), null, 0, 1, input.createdBy ?? null, nowIso(),
         ]
       ));
 }
 
 export async function createDocument(input: CreateDocInput): Promise<{ id: string; number: number; total: number }> {
+  // Read-only lookups happen before the transaction; inside it every statement is a network round trip.
+  const mode = input.paymentMode ?? (await accountName(input.accountId));
+  const t = computeTotals(input.lines, { docDiscount: input.docDiscount, charges: input.charges, roundOff: input.roundOff });
+  const autoPaid = input.kind === "quotation" ? 0 : round2(Math.min(Number(input.paidAmount) || 0, t.total || Number(input.paidAmount) || 0));
+  // A new document has no other payments yet, so its status follows from the payment made with it.
+  const status = input.kind === "quotation" ? "n/a" : statusFor(autoPaid > 0 ? autoPaid : 0, t.total);
   return tx(async () => {
     const id = uid();
     const number = (await takeNumber(input.businessId, input.kind, input.number));
-    const t = computeTotals(input.lines, { docDiscount: input.docDiscount, charges: input.charges, roundOff: input.roundOff });
     const now = nowIso();
     (await run(
             `INSERT INTO documents (id, business_id, kind, number, party_id, date, notes, subtotal, discount_total, tax_total, total, status,
@@ -159,22 +177,22 @@ export async function createDocument(input: CreateDocInput): Promise<{ id: strin
        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
             [
               id, input.businessId, input.kind, number, input.partyId ?? null, input.date, input.notes ?? null,
-              t.subtotal, t.discount_total, t.tax_total, t.total, input.kind === "quotation" ? "n/a" : "unpaid",
-              input.paymentMode ?? (await accountName(input.accountId)), input.images && input.images.length ? JSON.stringify(input.images) : null,
+              t.subtotal, t.discount_total, t.tax_total, t.total, status,
+              mode, input.images && input.images.length ? JSON.stringify(input.images) : null,
               input.charges && input.charges.length ? JSON.stringify(input.charges.filter((c) => c.title && Number(c.amount))) : null,
               t.round_off, Number(input.docDiscount) || 0, input.accountId ?? null, input.dueDate ?? null,
               input.number ? String(input.number) : null, input.sourceId ?? null, input.createdBy ?? null, now,
             ]
           ));
     (await insertLines(id, input.lines));
-    (await insertAutoPayment(input, id, round2(Math.min(Number(input.paidAmount) || 0, t.total || Number(input.paidAmount) || 0))));
-    (await refreshDocStatus(id, t.total, input.kind));
+    (await insertAutoPayment(input, id, autoPaid, mode));
     return { id, number, total: t.total };
   });
 }
 
 /** Edit an existing document: replaces its lines, charges and the payment made with it. */
 export async function updateDocument(id: string, input: CreateDocInput): Promise<{ id: string; number: number; total: number }> {
+  const mode = input.paymentMode ?? (await accountName(input.accountId));
   return tx(async () => {
     const cur = (await get<{ number: number; kind: string }>("SELECT number, kind FROM documents WHERE id=? AND business_id=?", [id, input.businessId]));
     if (!cur) throw new Error("Document not found");
@@ -186,7 +204,7 @@ export async function updateDocument(id: string, input: CreateDocInput): Promise
          payment_mode=?, images=?, charges=?, round_off=?, doc_discount=?, account_id=?, due_date=? WHERE id=?`,
             [
               number, input.partyId ?? null, input.date, input.notes ?? null, t.subtotal, t.discount_total, t.tax_total, t.total,
-              input.paymentMode ?? (await accountName(input.accountId)), input.images && input.images.length ? JSON.stringify(input.images) : null,
+              mode, input.images && input.images.length ? JSON.stringify(input.images) : null,
               input.charges && input.charges.length ? JSON.stringify(input.charges.filter((c) => c.title && Number(c.amount))) : null,
               t.round_off, Number(input.docDiscount) || 0, input.accountId ?? null, input.dueDate ?? null, id,
             ]
@@ -195,7 +213,7 @@ export async function updateDocument(id: string, input: CreateDocInput): Promise
     (await insertLines(id, input.lines));
     (await run("DELETE FROM payments WHERE document_id=? AND is_auto=1", [id]));
     const paid = Number(input.paidAmount) || 0;
-    (await insertAutoPayment({ ...input, kind: cur.kind as DocKind }, id, round2(Math.min(paid, t.total || paid))));
+    (await insertAutoPayment({ ...input, kind: cur.kind as DocKind }, id, round2(Math.min(paid, t.total || paid)), mode));
     // keep party on any other linked payments in sync
     (await run("UPDATE payments SET party_id=? WHERE document_id=?", [input.partyId ?? null, id]));
     (await refreshDocStatus(id, t.total, cur.kind));

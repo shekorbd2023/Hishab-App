@@ -2,7 +2,7 @@ import { withOfflineKey } from "@/lib/offlineKey";
 import { NextResponse, after } from "next/server";
 import { notifyInvoice } from "@/lib/notify";
 import { requireCtx, can, getMember, belongs } from "@/lib/auth";
-import { get, run, tx } from "@/lib/db";
+import { all, get, par, run, tx } from "@/lib/db";
 import { createDocument, updateDocument, cloneDocument, type LineInput, type Charge, type DocKind } from "@/lib/actions";
 import { logAudit } from "@/lib/audit";
 
@@ -33,28 +33,42 @@ async function handlePost(req: Request) {
   const bid = ctx.business.id;
   const body = await req.json();
   const op = body.op as string;
-  const m = (await getMember(bid, ctx.user.id));
+  const isWrite = op === "create" || op === "update";
+  const manualNo = Number(body.number) > 0 ? Math.floor(Number(body.number)) : null;
+  // Independent checks in one go (each was a separate round trip to the database).
+  const [m, cur, partyOk, accOk] = await par(
+    () => getMember(bid, ctx.user.id),
+    () => (op === "update" ? get<{ kind: string }>("SELECT kind FROM documents WHERE id=? AND business_id=?", [body.id, bid]) : Promise.resolve(undefined)),
+    () => (isWrite ? belongs("parties", body.party_id, bid) : Promise.resolve(true)),
+    () => (isWrite ? belongs("accounts", body.account_id, bid) : Promise.resolve(true)),
+  );
   const allow = (kind: string, action: string) => can(ctx.role, m?.permissions ?? null, KIND_MODULE[kind] || "sales", action);
 
   if (op === "create" || op === "update") {
     let kind = body.kind as string;
     if (op === "update") {
-      const cur = (await get<{ kind: string }>("SELECT kind FROM documents WHERE id=? AND business_id=?", [body.id, bid]));
       if (!cur) return NextResponse.json({ error: "Not found" }, { status: 404 });
       kind = cur.kind;
     }
     if (!KINDS.includes(kind)) return NextResponse.json({ error: "Bad kind" }, { status: 400 });
     if (!allow(kind, op === "create" ? "create" : "edit")) return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-    if (!(await belongs("parties", body.party_id, bid)) || !(await belongs("accounts", body.account_id, bid)))
+    if (!partyOk || !accOk)
       return NextResponse.json({ error: "Party or account not found." }, { status: 404 });
     if (!body.date || !/^\d{4}-\d{2}-\d{2}$/.test(String(body.date))) return NextResponse.json({ error: "Pick a valid date." }, { status: 400 });
     const lines = parseLines(body.lines);
     if (lines.length === 0) return NextResponse.json({ error: "Add at least one item." }, { status: 400 });
-    const manual = Number(body.number) > 0 ? Math.floor(Number(body.number)) : null;
-    if (manual) {
-      const clash = (await get<{ id: string }>("SELECT id FROM documents WHERE business_id=? AND kind=? AND number=?", [bid, kind, manual]));
-      if (clash && clash.id !== body.id) return NextResponse.json({ error: `Number ${manual} is already used.` }, { status: 400 });
-    }
+    const manual = manualNo;
+    const [clash, itemOk] = await par(
+      () => (manual ? get<{ id: string }>("SELECT id FROM documents WHERE business_id=? AND kind=? AND number=?", [bid, kind, manual]) : Promise.resolve(undefined)),
+      async () => {
+        // one query for every item on the bill (was one query per line)
+        const ids = [...new Set(lines.map((l) => l.itemId).filter((x): x is string => !!x))];
+        if (!ids.length) return true;
+        const found = await all<{ id: string }>(`SELECT id FROM items WHERE business_id=? AND id IN (${ids.map(() => "?").join(",")})`, [bid, ...ids]);
+        return found.length === ids.length;
+      },
+    );
+    if (clash && clash.id !== body.id) return NextResponse.json({ error: `Number ${manual} is already used.` }, { status: 400 });
     const input = {
       businessId: bid, kind: kind as DocKind, partyId: body.party_id || null, date: body.date,
       number: manual, notes: body.notes ?? null, images: Array.isArray(body.images) ? body.images : undefined,
@@ -62,7 +76,7 @@ async function handlePost(req: Request) {
       dueDate: body.due_date || null, paidAmount: Number(body.paid_amount) || 0, accountId: body.account_id || null,
       createdBy: ctx.user.name,
     };
-    const okItems = (await Promise.all(lines.map((l) => belongs("items", l.itemId, bid)))).every(Boolean);
+    const okItems = itemOk;
     if (!okItems) return NextResponse.json({ error: "An item in this bill was not found." }, { status: 404 });
     const res = op === "create" ? (await createDocument(input)) : (await updateDocument(body.id, input));
     (await logAudit({ businessId: bid, userId: ctx.user.id, userName: ctx.user.name, action: op, entity: kind, entityId: res.id, summary: `${op === "create" ? "Created" : "Edited"} ${kind} #${res.number} — ${res.total}` }));

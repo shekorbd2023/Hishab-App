@@ -6,8 +6,9 @@ import { useRouter } from "next/navigation";
 import { Modal } from "./ui";
 import { listOutbox, flushOutbox, onOutboxChange, removeEntry, retryEntry, type OutboxEntry } from "@/lib/offline";
 
-const WARM = ["/dashboard", "/pos", "/sales-invoices", "/documents/new?kind=sales_invoice", "/documents/new?kind=purchase_bill",
-  "/payment-in", "/payment-out", "/expense", "/income", "/parties", "/inventory", "/accounts", "/investors"];
+const WARM = ["/dashboard", "/pos", "/sales-invoices", "/purchase", "/documents/new?kind=sales_invoice", "/documents/new?kind=purchase_bill",
+  "/documents/new?kind=sales_return", "/documents/new?kind=purchase_return", "/payment-in", "/payment-out", "/expense", "/income",
+  "/parties", "/inventory", "/accounts", "/investors", "/quotations", "/sales-return", "/purchase-return", "/reports"];
 
 export default function OfflineBar({ businessId }: { businessId: string }) {
   const router = useRouter();
@@ -15,6 +16,7 @@ export default function OfflineBar({ businessId }: { businessId: string }) {
   const [items, setItems] = useState<OutboxEntry[]>([]);
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [stale, setStale] = useState<string | null>(null); // this page is a saved copy (slow / no network)
 
   const reload = useCallback(async () => setItems((await listOutbox()).filter((e) => !e.bid || e.bid === businessId)), [businessId]);
   const sync = useCallback(async () => {
@@ -46,13 +48,31 @@ export default function OfflineBar({ businessId }: { businessId: string }) {
     window.addEventListener("offline", down);
     const off = onOutboxChange(reload);
     sync();
+    // Was this page answered from the saved copy because the network was too slow?
+    try {
+      const ctl = navigator.serviceWorker?.controller;
+      if (ctl) {
+        const ch = new MessageChannel();
+        ch.port1.onmessage = (ev) => { const h = ev.data as { saved?: string } | null; if (h) setStale(h.saved || ""); };
+        ctl.postMessage({ type: "stale?", url: location.href.split("#")[0] }, [ch.port2]);
+      }
+    } catch { /* ignore */ }
     const t = setInterval(() => { if (navigator.onLine) sync(); }, 60_000);
     return () => { window.removeEventListener("online", up); window.removeEventListener("offline", down); off(); clearInterval(t); };
   }, [businessId, reload, sync]);
 
   const pending = items.filter((e) => e.status === "pending").length;
   const failed = items.filter((e) => e.status === "failed").length;
-  if (online && !items.length) return null;
+  if (online && !items.length && stale === null) return null;
+  if (online && !items.length && stale !== null) {
+    const at = stale ? new Date(stale).toLocaleString("en-GB", { timeZone: "Asia/Dhaka", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+    return (
+      <div className="no-print" style={{ display: "flex", gap: ".6rem", alignItems: "center", flexWrap: "wrap", padding: ".5rem .9rem", marginBottom: ".8rem", borderRadius: 8, fontSize: 13, background: "var(--amber-soft)", color: "var(--amber)" }}>
+        <span style={{ fontWeight: 600, flex: 1 }}>🐢 নেট খুব ধীর — {at ? `${at}-এ ` : ""}সেভ করা কপি দেখাচ্ছে। হিসাব মিলিয়ে নিতে রিলোড দিন।</span>
+        <button className="btn" style={{ padding: ".15rem .6rem" }} onClick={() => location.reload()}>Reload</button>
+      </div>
+    );
+  }
 
   return (
     <>

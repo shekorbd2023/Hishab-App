@@ -1,5 +1,5 @@
 // Server-side loaders for transaction lists, the document editor and Quick POS.
-import { all, get } from "./db";
+import { all, get, par } from "./db";
 import { partyBalances, itemStocks } from "./domain";
 import { getSettings } from "./settings";
 
@@ -28,16 +28,19 @@ export async function editorSettings(bid: string, kind: string): Promise<EdSetti
 }
 
 export async function editorData(bid: string) {
-  const bal = (await partyBalances(bid));
-  const parties: EdParty[] = (await all<{ id: string; name: string; phone: string | null; type: string }>(
-      "SELECT id, name, phone, type FROM parties WHERE business_id = ? ORDER BY name COLLATE NOCASE", [bid]
-    )).map((p) => ({ ...p, balance: Math.round((bal[p.id] || 0) * 100) / 100 }));
-  const stocks = (await itemStocks(bid));
-  const items: EdItem[] = (await all<Omit<EdItem, "stock">>(
+  // All five reads at once (they were one after another: five network round trips to the database).
+  const [bal, partyRows, stocks, itemRows, accounts] = await par(
+    () => partyBalances(bid),
+    () => all<{ id: string; name: string; phone: string | null; type: string }>(
+      "SELECT id, name, phone, type FROM parties WHERE business_id = ? ORDER BY name COLLATE NOCASE", [bid]),
+    () => itemStocks(bid),
+    () => all<Omit<EdItem, "stock">>(
       `SELECT id, name, category, type, code, unit, sales_price, purchase_price, mrp_price, wholesale_price, low_stock_alert
-     FROM items WHERE business_id = ? ORDER BY name COLLATE NOCASE`, [bid]
-    )).map((it) => ({ ...it, stock: Math.round((stocks[it.id] || 0) * 1000) / 1000 }));
-  const accounts = (await all<EdAccount>("SELECT id, name, type FROM accounts WHERE business_id = ? ORDER BY created_at", [bid]));
+     FROM items WHERE business_id = ? ORDER BY name COLLATE NOCASE`, [bid]),
+    () => all<EdAccount>("SELECT id, name, type FROM accounts WHERE business_id = ? ORDER BY created_at", [bid]),
+  );
+  const parties: EdParty[] = partyRows.map((p) => ({ ...p, balance: Math.round((bal[p.id] || 0) * 100) / 100 }));
+  const items: EdItem[] = itemRows.map((it) => ({ ...it, stock: Math.round((stocks[it.id] || 0) * 1000) / 1000 }));
   return { parties, items, accounts };
 }
 
@@ -53,16 +56,16 @@ export type DocRow = {
 
 /** All documents of one kind with paid/unpaid in two queries (fast for hundreds of rows). */
 export async function listDocs(bid: string, kind: string): Promise<DocRow[]> {
-  const rows = (await all<{ id: string; number: number; date: string; party: string | null; party_id: string | null; total: number; status: string; created_at: string }>(
+  const [rows, paidRows] = await par(() => all<{ id: string; number: number; date: string; party: string | null; party_id: string | null; total: number; status: string; created_at: string }>(
       `SELECT d.id, d.number, d.date, p.name party, d.party_id, d.total, d.status, d.created_at
      FROM documents d LEFT JOIN parties p ON p.id = d.party_id
      WHERE d.business_id = ? AND d.kind = ? ORDER BY d.date DESC, d.number DESC`, [bid, kind]
-    ));
-  const paid: Record<string, number> = {};
-  for (const r of (await all<{ document_id: string; s: number }>(
+    ), () => all<{ document_id: string; s: number }>(
       `SELECT pay.document_id, SUM(pay.amount) s FROM payments pay JOIN documents d ON d.id = pay.document_id
      WHERE d.business_id = ? AND d.kind = ? GROUP BY pay.document_id`, [bid, kind]
-    ))) paid[r.document_id] = r.s;
+    ));
+  const paid: Record<string, number> = {};
+  for (const r of paidRows) paid[r.document_id] = r.s;
   return rows.map((r) => {
     const p = paid[r.id] || 0;
     const unpaid = kind === "quotation" ? 0 : Math.max(0, Math.round((r.total - p) * 100) / 100);
@@ -82,10 +85,9 @@ export async function loadDocForEdit(bid: string, id: string): Promise<EditDoc |
       account_id: string | null; doc_discount: number; round_off: number; charges: string | null; images: string | null; payment_mode: string | null;
     }>("SELECT * FROM documents WHERE id = ? AND business_id = ?", [id, bid]));
   if (!d) return null;
-  const lines = (await all<{ item_id: string | null; name: string; qty: number; rate: number; discount_type: string; discount_value: number; tax_rate: number; unit: string | null }>(
+  const [lines, auto] = await par(() => all<{ item_id: string | null; name: string; qty: number; rate: number; discount_type: string; discount_value: number; tax_rate: number; unit: string | null }>(
       "SELECT item_id, name, qty, rate, discount_type, discount_value, tax_rate, unit FROM doc_items WHERE document_id = ? ORDER BY rowid", [id]
-    ));
-  const auto = (await get<{ s: number; acc: string | null }>(
+    ), () => get<{ s: number; acc: string | null }>(
       "SELECT COALESCE(SUM(amount),0) s, MAX(account_id) acc FROM payments WHERE document_id = ? AND is_auto = 1", [id]
     ));
   let accountId = d.account_id || auto?.acc || null;
