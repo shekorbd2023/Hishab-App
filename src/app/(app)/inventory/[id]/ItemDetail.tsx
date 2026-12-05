@@ -47,7 +47,7 @@ export default function ItemDetail({ items, item, activity, categories }: { item
     const { ok, data } = await post("/api/items", { op: "delete", id: item.id });
     setBusy(false);
     if (!ok) { toast(data.error || "Could not delete"); return; }
-    router.push("/inventory"); router.refresh();
+    router.push("/inventory");
   }
 
   return (

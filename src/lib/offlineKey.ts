@@ -20,6 +20,11 @@ export function withOfflineKey(handler: Handler): Handler {
     if (res.ok) {
       const text = await res.clone().text();
       await run("INSERT OR IGNORE INTO offline_ops (business_id, key, response, created_at) VALUES (?,?,?,?)", [bid, key, text.slice(0, 4000), nowIso()]).catch(() => {});
+      // every online save now sends a key too: forget keys older than 30 days now and then
+      if (Math.random() < 0.02) {
+        const cutoff = new Date(Date.now() - 30 * 864e5).toISOString();
+        await run("DELETE FROM offline_ops WHERE business_id=? AND created_at < ?", [bid, cutoff]).catch(() => {});
+      }
     }
     return res;
   };

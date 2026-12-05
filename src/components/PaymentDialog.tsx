@@ -95,7 +95,7 @@ export default function PaymentDialog({
       return;
     }
     if (onDone) onDone(res);
-    else { router.push(`/receipt/${res.id}`); router.refresh(); }
+    else { setBusy(true); router.push(`/receipt/${res.id}`); } // stays disabled until the receipt opens
   }
 
   const footer = (

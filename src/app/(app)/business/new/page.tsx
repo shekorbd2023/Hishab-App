@@ -16,7 +16,7 @@ export default function NewBusiness() {
     setBusy(true);
     const { ok, data } = await api("/api/business", { name, demo });
     setBusy(false);
-    if (ok) { router.push("/dashboard"); router.refresh(); } else alert((data.error as string) || "Failed");
+    if (ok) { router.push("/dashboard"); } else alert((data.error as string) || "Failed");
   }
 
   return (

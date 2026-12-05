@@ -57,17 +57,17 @@ export default function ItemForm({ initial, categories, stock }: { initial?: Ite
       location: f.location.trim() || null, description: f.description.trim() || null, image: f.image || null,
     };
     const { ok, data } = await post<{ id: string }>("/api/items", body);
-    setBusy(false);
-    if (!ok) { setErr(data.error || "Could not save the item."); return; }
+    if (!ok) { setBusy(false); setErr(data.error || "Could not save the item."); return; }
     if (andNew) {
+      setBusy(false);
       toast(`${f.name.trim()} saved`);
       setF({ ...blank, category: f.category, unit: f.unit }); setLowOn(false); setTab("stock");
       setTimeout(() => nameRef.current?.focus(), 30);
       router.refresh();
       return;
     }
-    router.push(`/inventory/${edit ? initial!.id : data.id}`);
-    router.refresh();
+    // Stay disabled until the next screen opens (it used to re-enable and every press added the item again).
+    router.push(edit ? `/inventory/${initial!.id}` : "/inventory");
   }
 
   async function pickImage(file?: File) {

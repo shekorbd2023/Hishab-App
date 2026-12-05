@@ -120,7 +120,6 @@ export default function PartiesShell({ parties, categories, children }: { partie
             if (andNew) { router.refresh(); return; }
             setAdding(false);
             router.push(`/parties/${id}`);
-            router.refresh();
           }}
         />
       )}

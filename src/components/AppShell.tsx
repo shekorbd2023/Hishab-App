@@ -9,7 +9,7 @@ import { Icon, Dropdown, useOutside } from "./ui";
 import Shortcuts from "./Shortcuts";
 import Splash from "./Splash";
 import OfflineBar from "./OfflineBar";
-import { clearOfflineCache, getWriteSeq, setAfterWrite } from "@/lib/offline";
+import { clearOfflineCache, getWriteSeq } from "@/lib/offline";
 
 type Biz = { id: string; name: string; role: string; logo?: string | null };
 export type Notice = { kind: "stock" | "reminder"; id: string; title: string; text: string; href: string };
@@ -167,8 +167,9 @@ export default function AppShell({
     try { sessionStorage.removeItem("hishab_splash"); } catch { /* ignore */ }
     router.push("/login");
   }
-  // Every save clears the in-app page cache, so going back to a list shows the new entry at once.
-  useEffect(() => { setAfterWrite(() => router.refresh()); return () => setAfterWrite(null); }, [router]);
+  // No router.refresh() here: a refresh fired while the form navigates to the next screen CANCELS that
+  // navigation (the "Add Item" form stayed open and each press added the item again). Screens shown before a
+  // save are refreshed when you come back to them (effect below); the screen you go to loads fresh.
   // Back/forward shows a screen from memory. If something was saved since that screen was last shown,
   // reload its data — otherwise the list looked as if the new bill was not saved (and got entered twice).
   const seenAt = useRef(new Map<string, number>());
@@ -189,10 +190,11 @@ export default function AppShell({
   const pathRef = useRef(pathname);
   pathRef.current = pathname;
   useEffect(() => {
-    type Cap = { isNativePlatform?: () => boolean; Plugins?: { App?: {
-      addListener: (e: string, f: () => void) => Promise<{ remove: () => void }> | { remove: () => void }; exitApp: () => void; } } };
+    type AppPlugin = { addListener: (e: string, f: () => void) => Promise<{ remove: () => void }> | { remove: () => void }; exitApp: () => void };
+    type Cap = { isNativePlatform?: () => boolean; Plugins?: { App?: AppPlugin }; registerPlugin?: (n: string) => AppPlugin };
     const cap = (window as unknown as { Capacitor?: Cap }).Capacitor;
-    const App = cap?.Plugins?.App;
+    let App: AppPlugin | undefined = cap?.Plugins?.App;
+    if (!App && cap?.isNativePlatform?.() && cap.registerPlugin) { try { App = cap.registerPlugin("App"); } catch { /* old APK */ } }
     if (!cap?.isNativePlatform?.() || !App) return;
     let lastBack = 0;
     let handle: { remove: () => void } | null = null;

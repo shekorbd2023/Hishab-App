@@ -61,7 +61,7 @@ export default function PartyDetail({
   async function doDelete() {
     const { ok, data } = await post("/api/parties", { op: "delete", id: party.id });
     if (!ok) { toast(data.error || "Could not delete"); return; }
-    router.push("/parties"); router.refresh();
+    router.push("/parties");
   }
 
   return (
