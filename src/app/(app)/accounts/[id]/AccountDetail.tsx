@@ -62,7 +62,7 @@ export default function AccountDetail({ account, accounts, ledger }: { account: 
     const { ok, data } = await post("/api/accounts", { op: "delete", id: account.id });
     setBusy(false);
     if (!ok) { toast(data.error || "Could not delete"); return; }
-    router.push("/accounts"); router.refresh();
+    router.push("/accounts");
   }
 
   const report = account.type === "cash" ? `/reports/cash-in-hand-statement?account=${account.id}` : `/reports/bank-statement?account=${account.id}`;

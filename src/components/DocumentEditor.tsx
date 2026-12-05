@@ -220,8 +220,15 @@ export default function DocumentEditor({
       paid_amount: paid, account_id: isQuote ? null : accountId || null,
     };
     const { ok, data } = await post<{ id: string; number: number }>("/api/documents", body);
+    if (!ok) { setBusy(false); setErrors([data.error || "Could not save. Please try again."]); return; }
+    // Going to another screen: keep the Save buttons disabled until it opens (no double save).
+    if (!data.queued && (mode === "print" || mode === "save" || isEdit)) {
+      if (mode === "print") router.push(`/doc/${data.id}?print=1${settings.print_type === "thermal" ? "&thermal=1" : ""}`);
+      else if (mode === "save") router.push(`/doc/${data.id}`);
+      else router.push(`/documents/new?kind=${kind}`);
+      return;
+    }
     setBusy(false);
-    if (!ok) { setErrors([data.error || "Could not save. Please try again."]); return; }
     if (data.queued) {
       // saved offline: clear the form for the next entry; the number is given when it syncs
       toast(`${meta.single} অফলাইনে সেভ হয়েছে — নেট এলে নিজে থেকে সিঙ্ক হবে`);

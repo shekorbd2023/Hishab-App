@@ -44,7 +44,7 @@ export default function AccountsShell({ accounts, children }: { accounts: AcctRo
       </div>
       <div className="pane-detail scroll-thin">{children}</div>
       {adding && (
-        <AccountDialog onClose={() => setAdding(false)} onSaved={(id) => { setAdding(false); toast("Account added"); router.push(`/accounts/${id}`); router.refresh(); }} />
+        <AccountDialog onClose={() => setAdding(false)} onSaved={(id) => { setAdding(false); toast("Account added"); router.push(`/accounts/${id}`); }} />
       )}
       {node}
     </div>

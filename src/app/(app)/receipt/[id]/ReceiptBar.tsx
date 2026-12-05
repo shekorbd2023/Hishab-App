@@ -34,7 +34,7 @@ export default function ReceiptBar({ title, backHref, fileName, thermal, payment
             <button className="btn btn-danger" onClick={async () => {
               const { ok, data } = await post("/api/payments", { op: "delete", id: payment.id });
               if (!ok) { toast(data.error || "Could not delete"); return; }
-              router.push(backHref.startsWith("/doc/") ? backHref : kind === "in" ? "/payment-in" : "/payment-out"); router.refresh();
+              router.push(backHref.startsWith("/doc/") ? backHref : kind === "in" ? "/payment-in" : "/payment-out");
             }}>Delete</button></>}>
           <div>Delete this payment? Party and account balances will update.</div>
         </Modal>

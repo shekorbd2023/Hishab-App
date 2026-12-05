@@ -73,7 +73,7 @@ export default function DocBar({
               const { ok, data } = await post("/api/documents", { op: "delete", id });
               setBusy(false);
               if (!ok) { toast(data.error || "Could not delete"); return; }
-              router.push(backHref); router.refresh();
+              router.push(backHref);
             }}>Delete</button></>}>
           <div>This removes {title} and the payment recorded with it. Stock and balances will update. This cannot be undone.</div>
         </Modal>

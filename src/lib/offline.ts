@@ -64,11 +64,7 @@ function labelOf(url: string, b: Record<string, unknown>): string {
   return `${KIND_LABEL[kind] || url.replace("/api/", "")}${amount ? ` · Tk. ${Math.round(amount).toLocaleString("en-US")}` : ""}${b.date ? ` · ${b.date}` : ""}`;
 }
 
-/** Called after every successful save (AppShell sets it to router.refresh), so screens kept in the
- * in-app page cache (next.config staleTimes) never show numbers from before the save. */
-let afterWrite: (() => void) | null = null;
 let writeSeq = 0;
-export function setAfterWrite(fn: (() => void) | null) { afterWrite = fn; }
 /** Goes up by one after every successful save (AppShell uses it to refresh screens restored by Back). */
 export const getWriteSeq = () => writeSeq;
 
@@ -78,10 +74,28 @@ export function isOffline() { return typeof navigator !== "undefined" && navigat
  * POST JSON. Offline (or when the network fails) a queueable request is put in the outbox and
  * `{ ok: true, data: { queued: true } }` is returned; other requests return OFFLINE_MSG.
  */
-export async function sendJson<T>(url: string, body: Record<string, unknown>): Promise<{ ok: boolean; status: number; data: T & { error?: string; queued?: boolean } }> {
+type SendResult<T> = { ok: boolean; status: number; data: T & { error?: string; queued?: boolean } };
+// The same request while the first is still on its way (double click / impatient taps) gets the same answer
+// instead of being sent again — it used to save the same item / bill twice or three times.
+const inFlight = new Map<string, Promise<SendResult<unknown>>>();
+
+export function sendJson<T>(url: string, body: Record<string, unknown>): Promise<SendResult<T>> {
+  const sig = url + "\n" + JSON.stringify(body);
+  const running = inFlight.get(sig);
+  if (running) return running as Promise<SendResult<T>>;
+  const p = sendJsonOnce<T>(url, body).finally(() => inFlight.delete(sig));
+  inFlight.set(sig, p as Promise<SendResult<unknown>>);
+  return p;
+}
+
+async function sendJsonOnce<T>(url: string, body: Record<string, unknown>): Promise<SendResult<T>> {
+  // One key per save: sent online too, and reused if the save has to wait in the outbox. If the network
+  // drops after the server saved it, the later replay returns that saved entry instead of a second copy.
+  const key = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2);
+  const canQueue = queueable(url, body);
   const offline = async () => {
-    if (!queueable(url, body)) return { ok: false, status: 0, data: { error: OFFLINE_MSG } as T & { error?: string } };
-    const e: OutboxEntry = { key: crypto.randomUUID(), url, body, bid: activeBusiness(), createdAt: Date.now(), status: "pending", label: labelOf(url, body) };
+    if (!canQueue) return { ok: false, status: 0, data: { error: OFFLINE_MSG } as T & { error?: string } };
+    const e: OutboxEntry = { key, url, body, bid: activeBusiness(), createdAt: Date.now(), status: "pending", label: labelOf(url, body) };
     try { await put(e); } catch { return { ok: false, status: 0, data: { error: "Could not save offline on this device." } as T & { error?: string } }; }
     notify();
     return { ok: true, status: 0, data: { queued: true } as T & { queued?: boolean } };
@@ -89,14 +103,16 @@ export async function sendJson<T>(url: string, body: Record<string, unknown>): P
   if (isOffline()) return offline();
   let res: Response;
   try {
-    res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (canQueue) headers["x-offline-key"] = key;
+    res = await fetch(url, { method: "POST", headers, body: JSON.stringify(body) });
   } catch {
     return offline(); // network failure: the request did not get a reply
   }
   let data = {} as T & { error?: string };
   try { data = await res.json(); } catch { /* ignore */ }
   const ok = res.ok && !data.error;
-  if (ok) { writeSeq++; try { afterWrite?.(); } catch { /* ignore */ } }
+  if (ok) writeSeq++;
   return { ok, status: res.status, data };
 }
 

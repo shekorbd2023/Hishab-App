@@ -96,8 +96,14 @@ Android → Capacitor wrapper loads the site (`capacitor-wrapper/capacitor.confi
 
 ## Speed / navigation (v0.6)
 - `next.config.ts` `staleTimes.dynamic = 30`: re-opening a screen within 30 s is instant. Every successful
-  `sendJson()` write calls `router.refresh()` (AppShell → `setAfterWrite`) and bumps `getWriteSeq()`; AppShell
-  refreshes a screen restored by Back if a save happened since it was shown. Writes MUST go through `post()`/`api()`.
+  `sendJson()` write bumps `getWriteSeq()`; AppShell refreshes a screen shown again (Back or link) if a save
+  happened since it was last shown. Writes MUST go through `post()`/`api()`.
+- NEVER call `router.refresh()` right after `router.push()` — the refresh cancels the navigation (v0.6.1 bug:
+  "Add Item" stayed on the form and every press added the item again). The pushed page loads fresh anyway.
+- After a successful save that navigates, keep the button disabled (don't `setBusy(false)` before `router.push`).
+- `sendJson()` shares one request between identical calls in flight (double taps), and sends `x-offline-key` on
+  every queueable create, reusing it if the save falls back to the outbox — a reply lost after the server saved
+  can't make a second copy. `offline_ops` keys older than 30 days are pruned now and then.
 - Cold start: `db.ts` skips the schema/migrations when `app_meta.schema` equals the hash of SCHEMA_SQL+MIGRATIONS+
   DATA_FIX_VERSION (bump DATA_FIX_VERSION when adding a data fix).
 - `createDocument` inserts all lines in one multi-row INSERT and sets status directly (no extra round trips).
