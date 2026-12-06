@@ -145,6 +145,18 @@ CREATE TABLE IF NOT EXISTS users (
   created_at TEXT NOT NULL
 );
 
+-- Google sign-in from the Android / Windows app: the app polls with \`poll\` (secret) until the browser
+-- side (state = "h:" + handle) is signed in AND confirmed. Rows live 10 minutes.
+CREATE TABLE IF NOT EXISTS auth_handoffs (
+  handle TEXT PRIMARY KEY,
+  poll TEXT UNIQUE NOT NULL,
+  code TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'waiting',
+  user_id TEXT,
+  business_id TEXT,
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS sessions (
   token TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
