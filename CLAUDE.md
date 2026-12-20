@@ -88,6 +88,12 @@ Android → Capacitor wrapper loads the site (`capacitor-wrapper/capacitor.confi
   snapshots current data to `<data>/backups/before-restore_*.json` first.
 - "Today" is the Asia/Dhaka date (`todayIso()` / `TODAY()`), never `new Date().toISOString()`.
 
+- Google login (v0.7, `src/lib/google.ts`, routes under `/api/auth/google/*`, button `GoogleButton`): shown only when
+  `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` are set. Browser: state cookie → Google → callback. Android/Windows app:
+  Google refuses embedded windows, so the app opens Google in the real browser (`handoff`), shows a 4-digit code, the
+  browser page asks to confirm the same code, and the app `poll`s (secret, one use, 10 min, table `auth_handoffs`).
+  Existing email → that account; new email → new user + empty business "<name>-এর ব্যবসা". Redirect URI to register:
+  `https://hishab-six.vercel.app/api/auth/google/callback`.
 - Forgot password (v0.3.1): `/forgot-password` → `/api/auth/forgot` writes an 8-digit one-time code to
   `<data>/PASSWORD-RESET-CODE.txt` (Electron reveals it in Explorer via IPC); `/api/auth/reset` checks it
   (15 min, 5 tries, in-memory, sha256) and signs the user out everywhere. Both routes and the Owner's

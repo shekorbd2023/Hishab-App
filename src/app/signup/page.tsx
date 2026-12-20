@@ -2,11 +2,12 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import GoogleButton from "@/components/GoogleButton";
 
 export default function SignupPage() {
   const router = useRouter();
   const [f, setF] = useState({ name: "", email: "", password: "", businessName: "" });
-  const [demo, setDemo] = useState(true);
+  const [demo, setDemo] = useState(false); // off by default: real businesses were getting sample data
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const set = (k: string) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
@@ -57,6 +58,7 @@ export default function SignupPage() {
             {busy ? "…" : "Create Account"}
           </button>
         </form>
+        <GoogleButton />
         <p className="text-muted" style={{ fontSize: ".85rem", marginTop: "1rem", textAlign: "center" }}>
           Have an account? <Link href="/login" className="link">Log in</Link>
         </p>
