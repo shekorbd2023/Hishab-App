@@ -5,7 +5,7 @@ import { get, run, all, tx } from "@/lib/db";
 import { uid, nowIso, todayIso } from "@/lib/util";
 import { logAudit } from "@/lib/audit";
 import { tk } from "@/lib/format";
-import { createInvestment, recordProfit, closeInvestment, rollOver, addCapital, loadInvestments, loadContext, shareOf, addMonths } from "@/lib/investors";
+import { createInvestment, recordProfit, closeInvestment, rollOver, addCapital, withdraw, loadInvestments, loadContext, shareOf, addMonths } from "@/lib/investors";
 
 const iso = (v: unknown) => (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null);
 const pos = (v: unknown) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? Math.round(n * 100) / 100 : 0; };
@@ -66,6 +66,27 @@ export async function POST(req: Request) {
       await addCapital(bid, inv, { amount, date, accountId, note: txt(b.note) }, ctx.user.id);
       await audit("update", "investment", inv.id, `Investment #${inv.number} (${inv.investor}): ${tk(amount)} more added on ${date}`);
       return NextResponse.json({ ok: true });
+    }
+    case "withdraw": {
+      const inv = await invOf(b.id);
+      if (!inv || inv.status !== "active") return bad("Not found or already closed", 404);
+      const amount = pos(b.amount), date = iso(b.date) || todayIso();
+      if (!amount) return bad("টাকার পরিমাণ লিখুন");
+      if (amount >= inv.principal - 0.005) return bad(`পুরো ${tk(inv.principal)} তুলতে চাইলে "সব টাকা ফেরত দিন" ব্যবহার করুন। এখানে এর চেয়ে কম তোলা যায়।`);
+      if (date < inv.start_date || date > inv.end_date) return bad(`তারিখ এই মেয়াদের ভেতরে হতে হবে (${inv.start_date} → ${inv.end_date})`);
+      const later = await get<{ n: number }>("SELECT COUNT(*) n FROM investment_moves WHERE investment_id=? AND kind='withdrawal' AND date>?", [inv.id, date]);
+      if (later && later.n) return bad("এর পরের তারিখে আরেকবার টাকা তোলা আছে। তারিখ ঠিক করুন।");
+      const accountId = await acct(b.accountId);
+      if (accountId === undefined) return bad("Account not found");
+      if (!accountId) return bad("কোন account থেকে টাকা দিলেন, বেছে নিন");
+      let newPct: number | null = null;
+      if (!inv.scheme_id) {
+        newPct = b.newPct === undefined || b.newPct === null || b.newPct === "" ? Math.round((inv.share_pct * (inv.principal - amount) / inv.principal) * 1e4) / 1e4 : Number(b.newPct);
+        if (!(newPct >= 0 && newPct <= 100)) return bad("লাভের ভাগ ০ থেকে ১০০%-এর মধ্যে দিন");
+      }
+      await withdraw(bid, inv, { amount, date, accountId, newPct, note: txt(b.note) }, ctx.user.id);
+      await audit("update", "investment", inv.id, `Investment #${inv.number} (${inv.investor}): ${tk(amount)} taken out on ${date}${newPct !== null ? `, share ${inv.share_pct}% → ${newPct}%` : ""}`);
+      return NextResponse.json({ ok: true, newPct });
     }
     case "save_investor": {
       const name = txt(b.name, 120);
@@ -128,7 +149,7 @@ export async function POST(req: Request) {
           if (first) await run("UPDATE investment_moves SET date=? WHERE id=?", [startDate, first.id]);
         });
       }
-      if (mv.some((x) => x.date > endDate && x.kind !== "rollover_out" && x.kind !== "principal_return" && x.kind !== "profit_paid" && x.kind !== "profit_reinvested")) return bad("Money was added after this end date — move the end date later.");
+      if (mv.some((x) => x.date > endDate && x.kind !== "rollover_out" && x.kind !== "principal_return" && x.kind !== "withdrawal" && x.kind !== "profit_paid" && x.kind !== "profit_reinvested")) return bad("Money was added after this end date — move the end date later.");
       await run("UPDATE investments SET share_pct=?, end_date=?, scheme_id=?, note=? WHERE id=? AND business_id=?", [sharePct, endDate, sc ? sc.id : null, txt(b.note), inv.id, bid]);
       await audit("update", "investment", inv.id, `Investment #${inv.number}: ${sc ? `scheme ${sc.name}` : `${sharePct}%`} until ${endDate}`);
       return NextResponse.json({ ok: true });
@@ -228,7 +249,18 @@ export async function POST(req: Request) {
       const m = await get<{ id: string; kind: string; investment_id: string; amount: number }>(
         "SELECT id, kind, investment_id, amount FROM investment_moves WHERE id=? AND business_id=?", [String(b.id || ""), bid]);
       if (!m) return bad("Not found", 404);
-      if (!["profit_paid", "profit_reinvested", "principal_return"].includes(m.kind)) return bad("This entry is part of the investment itself; delete the investment instead.", 409);
+      if (!["profit_paid", "profit_reinvested", "principal_return", "withdrawal"].includes(m.kind)) return bad("This entry is part of the investment itself; delete the investment instead.", 409);
+      if (m.kind === "withdrawal") {
+        const w = await get<{ date: string; share_pct: number | null }>("SELECT date, share_pct FROM investment_moves WHERE id=?", [m.id]);
+        const later = await get<{ n: number }>("SELECT COUNT(*) n FROM investment_moves WHERE investment_id=? AND kind='withdrawal' AND id<>? AND (date>? OR (date=? AND created_at>(SELECT created_at FROM investment_moves WHERE id=?)))", [m.investment_id, m.id, w?.date, w?.date, m.id]);
+        if (later && later.n) return bad("এর পরে আরেকবার টাকা তোলা আছে। আগে সেটা মুছুন।", 409);
+        await tx(async () => {
+          await run("DELETE FROM investment_moves WHERE id=?", [m.id]);
+          if (w && w.share_pct !== null) await run("UPDATE investments SET share_pct=? WHERE id=? AND business_id=?", [w.share_pct, m.investment_id, bid]);
+        });
+        await audit("delete", "investment", m.investment_id, `Deleted withdrawal ${tk(m.amount)}`);
+        return NextResponse.json({ ok: true });
+      }
       await run("DELETE FROM investment_moves WHERE id=?", [m.id]);
       if (m.kind === "principal_return") await run("UPDATE investments SET status='active', closed_at=NULL WHERE id=? AND business_id=?", [m.investment_id, bid]);
       await audit("delete", "investment", m.investment_id, `Deleted ${m.kind.replace("_", " ")} entry ${tk(m.amount)}`);

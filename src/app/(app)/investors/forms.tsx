@@ -11,11 +11,11 @@ export type Inv = {
   id: string; investor_id: string; investor: string; number: number; amount: number; start_date: string; end_date: string; share_pct: number;
   status: string; rolled_from_id: string | null; note: string | null; principal: number; profitPaid: number; profitReinvested: number;
   earned: number; due: number; daysLeft: number; matured: boolean; phase: "active" | "matured" | "closed" | "rolled";
-  scheme_id: string | null; scheme: string | null; poolPct: number | null; effPct: number; cashIn: number; paidBack: number; rolledOut: number;
+  scheme_id: string | null; scheme: string | null; poolPct: number | null; effPct: number; cashIn: number; paidBack: number; rolledOut: number; withdrawn: number;
 };
 /** "50% pool · Scheme 2026" or "12% of net profit" */
 export const ruleText = (i: Pick<Inv, "scheme" | "poolPct" | "effPct" | "share_pct" | "status">) =>
-  i.scheme ? `${i.scheme} · ${Math.round(i.effPct * 100) / 100}% ${i.status === "active" ? "now" : "share"} (pool ${i.poolPct}%)` : `${i.share_pct}% of net profit`;
+  i.scheme ? `${i.scheme} · এখন ${Math.round(i.effPct * 100) / 100}% (মোট ${i.poolPct}%)` : `নেট লাভের ${i.share_pct}%`;
 
 /** Choose how an investment earns: a scheme pool, or its own fixed %. */
 function RulePicker({ schemes, schemeId, sharePct, onScheme, onPct }: { schemes: SchemeRow[]; schemeId: string; sharePct: string; onScheme: (id: string) => void; onPct: (v: string) => void }) {
@@ -85,7 +85,7 @@ export function AddCapitalForm({ inv, accounts, onClose, onSaved }: { inv: Inv; 
     if (ok) onSaved(); else { setBusy(false); setE(data.error); }
   }
   return (
-    <Modal title={`Add Money #${inv.number} · ${inv.investor}`} onClose={onClose}>
+    <Modal title={`টাকা যোগ · ${inv.investor} #${inv.number}`} onClose={onClose}>
       <div style={{ display: "grid", gap: ".65rem" }}>
         <div className="sub">চলতি বিনিয়োগে নতুন টাকা যোগ। Principal now {tk(inv.principal)}.</div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: ".6rem" }}>
@@ -95,7 +95,48 @@ export function AddCapitalForm({ inv, accounts, onClose, onSaved }: { inv: Inv; 
         <F label="Received into"><select className="input" value={f.accountId} onChange={(ev) => setF({ ...f, accountId: ev.target.value })}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}<option value="">— Not through an account —</option></select></F>
         {inv.scheme && <div className="sub" style={{ fontSize: ".78rem" }}>Scheme-এ এই টাকা শুধু {fmtDate(f.date)} থেকে লাভের ভাগ পাবে।</div>}
         {err(e)}
-        <Foot busy={busy} onClose={onClose} onSave={save} label="Add Money" />
+        <Foot busy={busy} onClose={onClose} onSave={save} label="টাকা যোগ করুন" />
+      </div>
+    </Modal>
+  );
+}
+
+/** Take part of the money out of a running term (e.g. last term's profit that was rolled in). */
+export function WithdrawForm({ inv, accounts, onClose, onSaved, onPayBack }: { inv: Inv; accounts: Ref[]; onClose: () => void; onSaved: () => void; onPayBack: () => void }) {
+  const [f, setF] = useState({ amount: inv.profitReinvested > 0 && inv.profitReinvested < inv.principal ? String(inv.profitReinvested) : "", date: today() > inv.end_date ? inv.end_date : today(), accountId: accounts[0]?.id || "", newPct: "", note: "" });
+  const [busy, setBusy] = useState(false), [e, setE] = useState<string>();
+  const amt = Number(f.amount) || 0, left = Math.round((inv.principal - amt) * 100) / 100;
+  const autoPct = inv.principal > 0 ? Math.round((inv.share_pct * left / inv.principal) * 1e4) / 1e4 : 0;
+  const pct = f.newPct === "" ? autoPct : Number(f.newPct);
+  const full = amt >= inv.principal;
+  async function save() {
+    setBusy(true); setE(undefined);
+    const { ok, data } = await post("/api/investors", { op: "withdraw", id: inv.id, amount: f.amount, date: f.date, accountId: f.accountId, newPct: inv.scheme_id ? null : pct, note: f.note });
+    if (ok) onSaved(); else { setBusy(false); setE(data.error); }
+  }
+  return (
+    <Modal title={`টাকা তুলুন · ${inv.investor} #${inv.number}`} onClose={onClose}>
+      <div style={{ display: "grid", gap: ".65rem" }}>
+        <div className="sub">বিনিয়োগ চলতে থাকবে, শুধু এই টাকাটা investor-কে দেওয়া হলো। যেমন আগের মেয়াদের যে লাভ মূলধনে যোগ হয়েছিল, সেটা তুলে নেওয়া।</div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: ".6rem" }}>
+          <F label="কত টাকা *"><input className="input" value={f.amount} onChange={(ev) => setF({ ...f, amount: ev.target.value })} inputMode="decimal" autoFocus /></F>
+          <F label="কবে দিলেন"><input className="input" type="date" value={f.date} min={inv.start_date} max={inv.end_date} onChange={(ev) => setF({ ...f, date: ev.target.value })} /></F>
+        </div>
+        <F label="কোন account থেকে দিলেন"><select className="input" value={f.accountId} onChange={(ev) => setF({ ...f, accountId: ev.target.value })}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></F>
+        {!inv.scheme_id && amt > 0 && !full && (
+          <F label="এখন থেকে লাভের ভাগ (%)" hint={`নিজে থেকে হিসাব: ${inv.share_pct}% × ${tk(left)} ÷ ${tk(inv.principal)} = ${autoPct}%। চাইলে বদলান।`}>
+            <input className="input" value={f.newPct} placeholder={String(autoPct)} onChange={(ev) => setF({ ...f, newPct: ev.target.value })} inputMode="decimal" />
+          </F>
+        )}
+        {amt > 0 && !full && (
+          <div className="card" style={{ padding: ".65rem .85rem", background: "var(--green-soft)", fontSize: ".88rem", lineHeight: 1.6 }}>
+            মূলধন {tk(inv.principal)} → <b>{tk(left)}</b><br />
+            {inv.scheme_id ? <>Scheme-এ {fmtDate(f.date)}-এর পর থেকে কম টাকার উপর ভাগ হবে।</> : <>লাভের ভাগ {inv.share_pct}% → <b>{pct}%</b>, {fmtDate(f.date)}-এর পর থেকে। আগের দিনগুলোর লাভ আগের হারেই থাকবে।</>}
+          </div>
+        )}
+        {full && <div style={{ color: "var(--amber)", fontSize: ".88rem" }}>পুরো টাকা তুলতে চাইলে <button className="btn" style={{ padding: ".1rem .5rem" }} onClick={onPayBack}>সব টাকা ফেরত দিন</button> ব্যবহার করুন।</div>}
+        {err(e)}
+        <Foot busy={busy} onClose={onClose} onSave={save} label="টাকা তুলুন" />
       </div>
     </Modal>
   );
@@ -148,8 +189,8 @@ const F = ({ label, children, hint }: { label: string; children: React.ReactNode
 );
 const Foot = ({ busy, onClose, onSave, label = "Save" }: { busy: boolean; onClose: () => void; onSave: () => void; label?: string }) => (
   <div style={{ display: "flex", gap: ".5rem", justifyContent: "flex-end", marginTop: ".4rem" }}>
-    <button className="btn" onClick={onClose}>Cancel</button>
-    <button className="btn btn-primary" disabled={busy} onClick={onSave}>{busy ? "Saving…" : label}</button>
+    <button className="btn" onClick={onClose}>বাতিল</button>
+    <button className="btn btn-primary" disabled={busy} onClick={onSave}>{busy ? "সেভ হচ্ছে…" : label === "Save" ? "সেভ করুন" : label}</button>
   </div>
 );
 const err = (e: string | undefined) => e && <div style={{ color: "var(--red)", fontSize: ".85rem" }}>{e}</div>;
@@ -409,7 +450,7 @@ export function RollOverForm({ inv, accounts, schemes = [], onClose, onSaved }: 
     if (ok) onSaved(); else { setBusy(false); setE(data.error); }
   }
   return (
-    <Modal title={`Roll Over #${inv.number} · ${inv.investor}`} onClose={onClose} width={580}>
+    <Modal title={`নতুন মেয়াদে রাখুন · ${inv.investor} #${inv.number}`} onClose={onClose} width={580}>
       <div style={{ display: "grid", gap: ".65rem" }}>
         <div className="sub">টাকা নগদে ফেরত না দিয়ে নতুন মেয়াদে আবার বিনিয়োগ (roll over)। এতে কোনো নগদ লেনদেন হয় না — শুধু নতুন টাকা যোগ হলে সেটা account-এ ঢোকে।</div>
         <label style={{ display: "flex", gap: ".5rem", alignItems: "center" }}>
@@ -444,7 +485,7 @@ export function RollOverForm({ inv, accounts, schemes = [], onClose, onSaved }: 
             {!f.withProfit && inv.due > 0 && <> · unpaid profit {tk(inv.due)} পাওনা থাকবে — “Share Profit” থেকে দিন।</>}</div>
         </div>
         {err(e)}
-        <Foot busy={busy} onClose={onClose} onSave={save} label="Roll Over" />
+        <Foot busy={busy} onClose={onClose} onSave={save} label="নতুন মেয়াদ শুরু করুন" />
       </div>
     </Modal>
   );
@@ -459,17 +500,17 @@ export function CloseForm({ inv, accounts, onClose, onSaved }: { inv: Inv; accou
     if (ok) onSaved(); else { setBusy(false); setE(data.error); }
   }
   return (
-    <Modal title={`Pay Back #${inv.number} · ${inv.investor}`} onClose={onClose}>
+    <Modal title={`সব টাকা ফেরত · ${inv.investor} #${inv.number}`} onClose={onClose}>
       <div style={{ display: "grid", gap: ".65rem" }}>
-        <div>Return the principal <b>{tk(inv.principal)}</b> and close this investment. · মূলধন ফেরত</div>
-        {inv.due > 0 && <div style={{ color: "var(--amber)", fontSize: ".85rem" }}>⚠ {tk(inv.due)} profit is still unpaid. Record it from “Share Profit” before or after closing.</div>}
+        <div>মূলধন <b>{tk(inv.principal)}</b> ফেরত দিয়ে এই বিনিয়োগ শেষ করুন।</div>
+        {inv.due > 0 && <div style={{ color: "var(--amber)", fontSize: ".85rem" }}>⚠ {tk(inv.due)} টাকা লাভ এখনো দেওয়া হয়নি। “লাভ দিন” থেকে সেটা আলাদা করে দিন।</div>}
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: ".6rem" }}>
-          <F label="Date"><input className="input" type="date" value={f.date} onChange={(ev) => setF({ ...f, date: ev.target.value })} /></F>
-          <F label="Paid from"><select className="input" value={f.accountId} onChange={(ev) => setF({ ...f, accountId: ev.target.value })}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></F>
+          <F label="তারিখ"><input className="input" type="date" value={f.date} onChange={(ev) => setF({ ...f, date: ev.target.value })} /></F>
+          <F label="কোন account থেকে"><select className="input" value={f.accountId} onChange={(ev) => setF({ ...f, accountId: ev.target.value })}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select></F>
         </div>
         <F label="Note"><input className="input" value={f.note} onChange={(ev) => setF({ ...f, note: ev.target.value })} /></F>
         {err(e)}
-        <Foot busy={busy} onClose={onClose} onSave={save} label="Pay Back & Close" />
+        <Foot busy={busy} onClose={onClose} onSave={save} label="ফেরত দিয়ে শেষ করুন" />
       </div>
     </Modal>
   );
@@ -501,9 +542,9 @@ export function EditTermForm({ inv, schemes = [], onClose, onSaved }: { inv: Inv
 }
 
 export function PhasePill({ inv }: { inv: Inv }) {
-  if (inv.phase === "closed") return <span className="pill pill-muted">Closed</span>;
-  if (inv.phase === "rolled") return <span className="pill pill-muted">Rolled over</span>;
-  if (inv.phase === "matured") return <span className="pill pill-red">Matured</span>;
-  if (inv.daysLeft <= 30) return <span className="pill pill-amber">{inv.daysLeft} days left</span>;
-  return <span className="pill pill-green">Active</span>;
+  if (inv.phase === "closed") return <span className="pill pill-muted">শেষ · টাকা ফেরত</span>;
+  if (inv.phase === "rolled") return <span className="pill pill-muted">শেষ · নতুন মেয়াদে</span>;
+  if (inv.phase === "matured") return <span className="pill pill-red">মেয়াদ শেষ</span>;
+  if (inv.daysLeft <= 30) return <span className="pill pill-amber">{inv.daysLeft} দিন বাকি</span>;
+  return <span className="pill pill-green">চলছে</span>;
 }

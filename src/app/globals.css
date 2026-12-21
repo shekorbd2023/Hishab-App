@@ -976,3 +976,20 @@ html[data-splash="seen"] .hs-splash { display: none; }
 }
 @media print { .pv-paper { zoom: 1 !important; } }
 .bc-svg svg { max-width: 100%; height: auto; }
+
+/* ---------- Investors (v0.9): simpler term cards ---------- */
+.inv-big { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .5rem; margin-top: .75rem; }
+.inv-big > div { background: var(--hover); border-radius: 10px; padding: .5rem .7rem; min-width: 0; }
+.inv-big span { display: block; font-size: .76rem; color: var(--muted); font-weight: 600; }
+.inv-big b { display: block; font-size: 1.15rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.inv-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .45rem; margin-top: .75rem; }
+.inv-actions .btn { justify-content: center; white-space: nowrap; }
+.inv-fold { display: none; }
+.inv-past-line { all: unset; cursor: pointer; display: flex; justify-content: space-between; align-items: center; gap: .5rem; flex-wrap: wrap; width: 100%; font-size: .9rem; }
+.inv-choice { display: grid !important; justify-items: start; justify-content: stretch !important; text-align: left; gap: .15rem; padding: .7rem .85rem !important; height: auto !important; white-space: normal !important; }
+.inv-choice span { font-size: .8rem; color: var(--muted); font-weight: 500; }
+@media (max-width: 640px) {
+  .inv-big b { font-size: 1rem; }
+  .inv-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media print { .inv-fold { display: block !important; } }

@@ -70,7 +70,7 @@ export async function accountBalances(businessId: string): Promise<Record<string
   for (const t of tIn) if (bal[t.to_account_id] !== undefined) bal[t.to_account_id] += t.s;
   for (const a of adj) if (bal[a.account_id] !== undefined) bal[a.account_id] += a.kind === "add" ? a.s : -a.s;
   // investor money: received capital in, profit paid and principal returned out (rollovers are book-only)
-  for (const m of inv) if (bal[m.account_id] !== undefined) bal[m.account_id] += m.kind === "capital_in" ? m.s : m.kind === "profit_paid" || m.kind === "principal_return" ? -m.s : 0;
+  for (const m of inv) if (bal[m.account_id] !== undefined) bal[m.account_id] += m.kind === "capital_in" ? m.s : m.kind === "profit_paid" || m.kind === "principal_return" || m.kind === "withdrawal" ? -m.s : 0;
   return bal;
 }
 
@@ -192,8 +192,8 @@ export async function accountLedger(businessId: string, accountId: string): Prom
   const rows: Omit<LedgerRow, "balance">[] = [];
   for (const m of (await q5)) {
     const inn = m.kind === "capital_in";
-    if (!inn && m.kind !== "profit_paid" && m.kind !== "principal_return") continue;
-    const label = inn ? `Investment #${m.number}` : m.kind === "profit_paid" ? `Investor Profit #${m.number}` : `Investment Return #${m.number}`;
+    if (!inn && m.kind !== "profit_paid" && m.kind !== "principal_return" && m.kind !== "withdrawal") continue;
+    const label = inn ? `Investment #${m.number}` : m.kind === "profit_paid" ? `Investor Profit #${m.number}` : m.kind === "withdrawal" ? `Investor Withdrawal #${m.number}` : `Investment Return #${m.number}`;
     rows.push({ key: "v" + m.id, date: m.date, created: m.created_at, type: "investment", label, party: m.vname, amount: m.amount, delta: inn ? m.amount : -m.amount, remarks: m.note, ref: m.investment_id, refKind: "investment" });
   }
   for (const p of (await q0)) {
