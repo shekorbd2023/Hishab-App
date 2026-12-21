@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Kpi, MoreButton, post, useToast, BackButton } from "@/components/ui";
 import { tk, fmtDate } from "@/lib/format";
-import { InvestorForm, InvestmentForm, ShareProfit, RollOverForm, CloseForm, EditTermForm, AddCapitalForm, PhasePill, tenureText, ruleText, type Inv, type InvestorRow, type Ref, type SchemeRow } from "../forms";
+import { InvestorForm, InvestmentForm, ShareProfit, RollOverForm, CloseForm, EditTermForm, AddCapitalForm, EditMoneyForm, PhasePill, tenureText, ruleText, type Inv, type InvestorRow, type Ref, type SchemeRow } from "../forms";
 
 type Move = { id: string; investment_id: string; kind: string; amount: number; date: string; account_id: string | null; account: string | null; period_from: string | null; period_to: string | null; net_profit: number | null; share_pct: number | null; note: string | null; created_at: string };
 
@@ -21,7 +21,7 @@ export default function InvestorDetail({ canEdit, investor, list, moves, account
 }) {
   const router = useRouter();
   const { toast, node } = useToast();
-  const [modal, setModal] = useState<null | { k: "edit" | "new" | "share" } | { k: "roll" | "close" | "terms" | "add"; inv: Inv }>(null);
+  const [modal, setModal] = useState<null | { k: "edit" | "new" | "share" } | { k: "roll" | "close" | "terms" | "add"; inv: Inv } | { k: "money"; inv: Inv; move: Move }>(null);
   const done = (m: string) => { setModal(null); toast(m); router.refresh(); };
   const live = list.filter((i) => i.status === "active");
   const invested = live.reduce((a, i) => a + i.principal, 0);
@@ -44,6 +44,7 @@ export default function InvestorDetail({ canEdit, investor, list, moves, account
           <button className="btn" onClick={() => window.print()}>Print Statement</button>
           {canEdit && <button className="btn" onClick={() => setModal({ k: "share" })}>Share Profit</button>}
           {canEdit && <button className="btn btn-primary" onClick={() => setModal({ k: "new" })}>+ Investment</button>}
+          {canEdit && <button className="btn" onClick={() => setModal({ k: "edit" })}>Edit</button>}
           {canEdit && <MoreButton items={[
             { label: "Edit investor", icon: "edit", onClick: () => setModal({ k: "edit" }) },
             { label: "Delete investor", icon: "trash", danger: true, onClick: () => del("delete_investor", investor.id, `Delete ${investor.name}?`) },
@@ -84,6 +85,7 @@ export default function InvestorDetail({ canEdit, investor, list, moves, account
                 {canEdit && i.status === "active" && (
                   <div className="no-print" style={{ display: "flex", gap: ".4rem", flexWrap: "wrap" }}>
                     <button className={`btn ${i.matured ? "btn-primary" : ""}`} onClick={() => setModal({ k: "roll", inv: i })}>Roll Over</button>
+                    <button className="btn" onClick={() => setModal({ k: "add", inv: i })}>+ Add Money</button>
                     <button className="btn" onClick={() => setModal({ k: "close", inv: i })}>Pay Back</button>
                     <MoreButton items={[
                       { label: "Add money", icon: "plus", onClick: () => setModal({ k: "add", inv: i }) },
@@ -100,17 +102,20 @@ export default function InvestorDetail({ canEdit, investor, list, moves, account
                 </div>
               )}
               <TermSummary inv={i} moves={mv} next={list.find((x) => x.rolled_from_id === i.id)} />
-              <table className="tbl" style={{ marginTop: ".5rem" }}>
+              <table className="tbl inv-moves" style={{ marginTop: ".5rem" }}>
                 <thead><tr><th>Date</th><th>Entry</th><th>Profit period</th><th>Account</th><th className="num">Amount</th>{canEdit && <th className="no-print"></th>}</tr></thead>
                 <tbody>
                   {mv.map((m) => (
                     <tr key={m.id}>
-                      <td>{fmtDate(m.date)}</td>
-                      <td>{LABEL[m.kind] || m.kind}{m.note && m.note !== LABEL[m.kind] ? <div className="sub">{m.note}</div> : null}</td>
-                      <td className="sub">{m.period_from ? `${fmtDate(m.period_from)} → ${fmtDate(m.period_to)}${m.net_profit !== null && m.share_pct !== null ? (Math.abs((m.net_profit * m.share_pct) / 100 - m.amount) <= 1 ? ` · net profit ${tk(m.net_profit)} × ${Math.round(m.share_pct * 100) / 100}%` : " · amount set by hand") : ""}` : "—"}</td>
-                      <td className="sub">{m.account || "—"}</td>
-                      <td className={`num ${m.kind === "profit_paid" || m.kind === "profit_reinvested" ? "pos" : SIGN[m.kind] < 0 ? "neg" : ""}`}>{tk(m.amount)}</td>
-                      {canEdit && <td className="no-print" style={{ textAlign: "right" }}>{["profit_paid", "profit_reinvested", "principal_return"].includes(m.kind) &&
+                      <td className="im-date">{fmtDate(m.date)}</td>
+                      <td className="im-entry">{LABEL[m.kind] || m.kind}{m.note && m.note !== LABEL[m.kind] ? <div className="sub">{m.note}</div> : null}</td>
+                      <td className="sub im-period">{m.period_from ? `${fmtDate(m.period_from)} → ${fmtDate(m.period_to)}${m.net_profit !== null && m.share_pct !== null ? (Math.abs((m.net_profit * m.share_pct) / 100 - m.amount) <= 1 ? ` · net profit ${tk(m.net_profit)} × ${Math.round(m.share_pct * 100) / 100}%` : " · amount set by hand") : ""}` : ""}</td>
+                      <td className="sub im-acc">{m.account || "—"}</td>
+                      <td className={`im-amt num ${m.kind === "profit_paid" || m.kind === "profit_reinvested" ? "pos" : SIGN[m.kind] < 0 ? "neg" : ""}`}>{tk(m.amount)}</td>
+                      {canEdit && <td className="no-print im-act" style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                        {m.kind === "capital_in" && i.status === "active" &&
+                          <button className="btn" style={{ padding: ".15rem .45rem" }} title="Edit amount / date" onClick={() => setModal({ k: "money", inv: i, move: m })}>✎ Edit</button>}
+                        {["profit_paid", "profit_reinvested", "principal_return"].includes(m.kind) &&
                         <button className="btn btn-danger" style={{ padding: ".15rem .4rem" }} title="Delete entry" onClick={() => del("delete_move", m.id, "Delete this entry?")}>✕</button>}</td>}
                     </tr>
                   ))}
@@ -126,8 +131,10 @@ export default function InvestorDetail({ canEdit, investor, list, moves, account
         Scheme: the scheme&apos;s pool % × net profit, split between its investors by taka × days (money added later earns from the day it came). A loss period gives no share; the principal is not reduced.
         “Roll over” = money not paid out in cash but kept in the business as the next term&apos;s capital.
       </div>
-      <div className="print-only" style={{ marginTop: "2.5rem", display: "flex", justifyContent: "space-between" }}>
-        <div>______________________<br />{business.name}</div><div>______________________<br />{investor.name}</div>
+      <div className="print-only" style={{ marginTop: "2.5rem" }}>
+        <div style={{ display: "flex", justifyContent: "space-between" }}>
+          <div>______________________<br />{business.name}</div><div>______________________<br />{investor.name}</div>
+        </div>
       </div>
 
       {modal?.k === "edit" && <InvestorForm initial={investor} onClose={() => setModal(null)} onSaved={() => done("Saved")} />}
@@ -136,6 +143,7 @@ export default function InvestorDetail({ canEdit, investor, list, moves, account
       {modal?.k === "share" && <ShareProfit canEdit={canEdit} onClose={() => setModal(null)} onSaved={() => done("Profit share recorded")} />}
       {modal?.k === "roll" && <RollOverForm inv={modal.inv} accounts={accounts} schemes={schemes} onClose={() => setModal(null)} onSaved={() => done("Rolled over into a new term")} />}
       {modal?.k === "close" && <CloseForm inv={modal.inv} accounts={accounts} onClose={() => setModal(null)} onSaved={() => done("Principal paid back")} />}
+      {modal?.k === "money" && <EditMoneyForm move={modal.move} inv={modal.inv} accounts={accounts} onClose={() => setModal(null)} onSaved={() => done("Saved")} />}
       {modal?.k === "terms" && <EditTermForm inv={modal.inv} schemes={schemes} onClose={() => setModal(null)} onSaved={() => done("Saved")} />}
       {node}
     </div>

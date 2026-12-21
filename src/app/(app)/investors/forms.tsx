@@ -46,8 +46,7 @@ export function SchemeForm({ initial, onClose, onSaved }: { initial?: SchemeRow;
   async function save() {
     setBusy(true); setE(undefined);
     const { ok, data } = await post("/api/investors", { op: "save_scheme", id: initial?.id, ...f });
-    setBusy(false);
-    if (ok) onSaved(); else setE(data.error);
+    if (ok) onSaved(); else { setBusy(false); setE(data.error); }
   }
   const pct = Number(f.poolPct) || 0;
   return (
@@ -83,8 +82,7 @@ export function AddCapitalForm({ inv, accounts, onClose, onSaved }: { inv: Inv; 
   async function save() {
     setBusy(true); setE(undefined);
     const { ok, data } = await post("/api/investors", { op: "add_capital", id: inv.id, ...f });
-    setBusy(false);
-    if (ok) onSaved(); else setE(data.error);
+    if (ok) onSaved(); else { setBusy(false); setE(data.error); }
   }
   return (
     <Modal title={`Add Money #${inv.number} · ${inv.investor}`} onClose={onClose}>
@@ -98,6 +96,36 @@ export function AddCapitalForm({ inv, accounts, onClose, onSaved }: { inv: Inv; 
         {inv.scheme && <div className="sub" style={{ fontSize: ".78rem" }}>Scheme-এ এই টাকা শুধু {fmtDate(f.date)} থেকে লাভের ভাগ পাবে।</div>}
         {err(e)}
         <Foot busy={busy} onClose={onClose} onSave={save} label="Add Money" />
+      </div>
+    </Modal>
+  );
+}
+
+/** Correct a money-received entry: amount, date, account. */
+export function EditMoneyForm({ move, inv, accounts, onClose, onSaved }: {
+  move: { id: string; amount: number; date: string; account_id: string | null; note: string | null }; inv: Inv; accounts: Ref[]; onClose: () => void; onSaved: () => void;
+}) {
+  const [f, setF] = useState({ amount: String(move.amount), date: move.date, accountId: move.account_id || "", note: move.note || "" });
+  const [busy, setBusy] = useState(false), [e, setE] = useState<string>();
+  async function save() {
+    setBusy(true); setE(undefined);
+    const { ok, data } = await post("/api/investors", { op: "update_move", id: move.id, ...f });
+    if (ok) onSaved(); else { setBusy(false); setE(data.error); }
+  }
+  const diff = (Number(f.amount) || 0) - move.amount;
+  return (
+    <Modal title={`Edit Money · #${inv.number} · ${inv.investor}`} onClose={onClose}>
+      <div style={{ display: "grid", gap: ".65rem" }}>
+        <div className="sub">ভুল লেখা টাকার পরিমাণ, তারিখ বা account ঠিক করুন।</div>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: ".6rem" }}>
+          <F label="Amount (Tk.) *"><input className="input" value={f.amount} onChange={(ev) => setF({ ...f, amount: ev.target.value })} inputMode="decimal" /></F>
+          <F label="Date received"><input className="input" type="date" value={f.date} min={inv.start_date} max={inv.end_date} onChange={(ev) => setF({ ...f, date: ev.target.value })} /></F>
+        </div>
+        <F label="Received into"><select className="input" value={f.accountId} onChange={(ev) => setF({ ...f, accountId: ev.target.value })}>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}<option value="">— Not through an account —</option></select></F>
+        <F label="Note"><input className="input" value={f.note} onChange={(ev) => setF({ ...f, note: ev.target.value })} /></F>
+        {diff !== 0 && <div className="sub">মোট মূলধন {tk(inv.principal)} → <b>{tk(inv.principal + diff)}</b>। আগে দেওয়া লাভের হিসাব বদলাবে না; এখন থেকে লাভ নতুন মূলধনে গণনা হবে।</div>}
+        {err(e)}
+        <Foot busy={busy} onClose={onClose} onSave={save} />
       </div>
     </Modal>
   );
@@ -133,8 +161,7 @@ export function InvestorForm({ initial, onClose, onSaved }: { initial?: Investor
   async function save() {
     setBusy(true); setE(undefined);
     const { ok, data } = await post<{ id: string }>("/api/investors", { op: "save_investor", id: initial?.id, ...f });
-    setBusy(false);
-    if (ok) onSaved(data.id); else setE(data.error);
+    if (ok) onSaved(data.id); else { setBusy(false); setE(data.error); }
   }
   return (
     <Modal title={initial ? "Edit Investor" : "Add Investor · বিনিয়োগকারী"} onClose={onClose}>
@@ -209,8 +236,7 @@ export function InvestmentForm({ investors, accounts, schemes = [], investorId, 
   async function save() {
     setBusy(true); setE(undefined);
     const { ok, data } = await post("/api/investors", { op: "create_investment", ...f, months: undefined });
-    setBusy(false);
-    if (ok) onSaved(); else setE(data.error);
+    if (ok) onSaved(); else { setBusy(false); setE(data.error); }
   }
   const amt = Number(f.amount) || 0, pct = Number(f.sharePct) || 0;
   return (
@@ -308,8 +334,7 @@ export function ShareProfit({ onClose, onSaved, canEdit }: { onClose: () => void
   async function save() {
     setBusy(true); setE(undefined);
     const { ok, data: d } = await post("/api/investors", { op: "record_profit", from, to, date, accountId: totalPay > 0 ? accountId : null, items: chosen.map((r) => ({ investmentId: r.id, amount: Number(lines[r.id].amount), mode: lines[r.id].mode })) });
-    setBusy(false);
-    if (ok) onSaved(); else setE(d.error);
+    if (ok) onSaved(); else { setBusy(false); setE(d.error); }
   }
   const np = data?.rows[0]?.netProfit;
   return (
@@ -381,8 +406,7 @@ export function RollOverForm({ inv, accounts, schemes = [], onClose, onSaved }: 
   async function save() {
     setBusy(true); setE(undefined);
     const { ok, data } = await post("/api/investors", { op: "rollover", id: inv.id, ...f, endDate: f.months ? null : f.endDate, extraDate: f.extraDate || f.startDate });
-    setBusy(false);
-    if (ok) onSaved(); else setE(data.error);
+    if (ok) onSaved(); else { setBusy(false); setE(data.error); }
   }
   return (
     <Modal title={`Roll Over #${inv.number} · ${inv.investor}`} onClose={onClose} width={580}>
@@ -432,8 +456,7 @@ export function CloseForm({ inv, accounts, onClose, onSaved }: { inv: Inv; accou
   async function save() {
     setBusy(true); setE(undefined);
     const { ok, data } = await post("/api/investors", { op: "close", id: inv.id, ...f });
-    setBusy(false);
-    if (ok) onSaved(); else setE(data.error);
+    if (ok) onSaved(); else { setBusy(false); setE(data.error); }
   }
   return (
     <Modal title={`Pay Back #${inv.number} · ${inv.investor}`} onClose={onClose}>
@@ -453,21 +476,23 @@ export function CloseForm({ inv, accounts, onClose, onSaved }: { inv: Inv; accou
 }
 
 export function EditTermForm({ inv, schemes = [], onClose, onSaved }: { inv: Inv; schemes?: SchemeRow[]; onClose: () => void; onSaved: () => void }) {
-  const [f, setF] = useState({ sharePct: String(inv.share_pct), schemeId: inv.scheme_id || "", endDate: inv.end_date, note: inv.note || "" });
+  const [f, setF] = useState({ sharePct: String(inv.share_pct), schemeId: inv.scheme_id || "", startDate: inv.start_date, endDate: inv.end_date, note: inv.note || "" });
   const [busy, setBusy] = useState(false), [e, setE] = useState<string>();
   async function save() {
     setBusy(true); setE(undefined);
     const { ok, data } = await post("/api/investors", { op: "update_investment", id: inv.id, ...f });
-    setBusy(false);
-    if (ok) onSaved(); else setE(data.error);
+    if (ok) onSaved(); else { setBusy(false); setE(data.error); }
   }
   return (
     <Modal title={`Edit Terms #${inv.number}`} onClose={onClose} width={520}>
       <div style={{ display: "grid", gap: ".65rem" }}>
         <RulePicker schemes={schemes} schemeId={f.schemeId} sharePct={f.sharePct} onScheme={(id) => setF({ ...f, schemeId: id })} onPct={(v) => setF({ ...f, sharePct: v })} />
-        <F label="End date"><input className="input" type="date" value={f.endDate} onChange={(ev) => setF({ ...f, endDate: ev.target.value })} /></F>
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: ".6rem" }}>
+          <F label="Start date"><input className="input" type="date" value={f.startDate} disabled={!!inv.rolled_from_id} onChange={(ev) => setF({ ...f, startDate: ev.target.value })} /></F>
+          <F label="End date"><input className="input" type="date" value={f.endDate} onChange={(ev) => setF({ ...f, endDate: ev.target.value })} /></F>
+        </div>
         <F label="Note"><input className="input" value={f.note} onChange={(ev) => setF({ ...f, note: ev.target.value })} /></F>
-        <div className="sub" style={{ fontSize: ".76rem" }}>Profit already recorded is not changed. Amount and start date can&apos;t be edited — use “Add money”, or delete and re-enter the investment.</div>
+        <div className="sub" style={{ fontSize: ".76rem" }}>Profit already recorded is not changed. To fix the amount, use “✎ Edit” on the money-received line; to add more, “+ Add Money”.</div>
         {err(e)}
         <Foot busy={busy} onClose={onClose} onSave={save} />
       </div>

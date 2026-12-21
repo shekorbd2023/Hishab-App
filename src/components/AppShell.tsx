@@ -190,34 +190,59 @@ export default function AppShell({
   const pathRef = useRef(pathname);
   pathRef.current = pathname;
   useEffect(() => {
-    type AppPlugin = { addListener: (e: string, f: () => void) => Promise<{ remove: () => void }> | { remove: () => void }; exitApp: () => void };
-    type Cap = { isNativePlatform?: () => boolean; Plugins?: { App?: AppPlugin }; registerPlugin?: (n: string) => AppPlugin };
-    const cap = (window as unknown as { Capacitor?: Cap }).Capacitor;
-    let App: AppPlugin | undefined = cap?.Plugins?.App;
-    if (!App && cap?.isNativePlatform?.() && cap.registerPlugin) { try { App = cap.registerPlugin("App"); } catch { /* old APK */ } }
-    if (!cap?.isNativePlatform?.() || !App) return;
+    // One decision for the Back button: "handled" (closed something / went back) or "exit".
     let lastBack = 0;
-    let handle: { remove: () => void } | null = null;
-    let gone = false;
-    const onBack = () => {
+    const decide = (): "handled" | "exit" => {
       if (document.querySelector(".modal-back, .menu")) {
         document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-        return;
+        return "handled";
       }
-      if (drawerRef.current) { setDrawer(false); return; }
-      const path = pathRef.current;
-      if (path !== "/dashboard") {
+      if (drawerRef.current) { setDrawer(false); return "handled"; }
+      if (pathRef.current !== "/dashboard") {
         if (window.history.length > 1) router.back(); else router.replace("/dashboard");
-        return;
+        return "handled";
       }
-      if (Date.now() - lastBack < 2000) { App.exitApp(); return; }
+      if (Date.now() - lastBack < 2000) return "exit";
       lastBack = Date.now();
       setExitHint(true);
       setTimeout(() => setExitHint(false), 2000);
+      return "handled";
     };
-    Promise.resolve(App.addListener("backButton", onBack)).then((h) => { if (gone) h.remove(); else handle = h; }).catch(() => {});
-    return () => { gone = true; handle?.remove(); };
+    // APK v3+: the app's own MainActivity asks this function first (capacitor-wrapper/native/MainActivity.java).
+    const w = window as unknown as { __hishabBack?: () => string };
+    w.__hishabBack = decide;
+
+    // Older APKs with the @capacitor/app plugin: same decision through the plugin.
+    type AppPlugin = { addListener: (e: string, f: () => void) => Promise<{ remove: () => void }> | { remove: () => void }; exitApp: () => void };
+    type Cap = { isNativePlatform?: () => boolean; Plugins?: { App?: AppPlugin }; registerPlugin?: (n: string) => AppPlugin };
+    const cap = (window as unknown as { Capacitor?: Cap }).Capacitor;
+    const nativeV3 = /HishabAndroid\/\d+/.test(navigator.userAgent);
+    let App: AppPlugin | undefined = cap?.Plugins?.App;
+    if (!App && cap?.isNativePlatform?.() && cap.registerPlugin) { try { App = cap.registerPlugin("App"); } catch { /* old APK */ } }
+    let handle: { remove: () => void } | null = null;
+    let gone = false;
+    if (!nativeV3 && cap?.isNativePlatform?.() && App) {
+      const plugin = App;
+      Promise.resolve(plugin.addListener("backButton", () => { if (decide() === "exit") plugin.exitApp(); }))
+        .then((h) => { if (gone) h.remove(); else handle = h; }).catch(() => {});
+    }
+    return () => { gone = true; handle?.remove(); if (w.__hishabBack === decide) delete w.__hishabBack; };
   }, [router]);
+  // Android app v3+: every window.print() in the app (reports, statements, labels…) opens Android's print screen.
+  useEffect(() => {
+    const native = (window as unknown as { HishabNative?: { print: (name: string) => void } }).HishabNative;
+    if (!native) return;
+    const orig = window.print;
+    window.print = () => { try { native.print(document.title || "Hishab"); } catch { orig.call(window); } };
+    return () => { window.print = orig; };
+  }, []);
+  // Android app older than v3: Back closes the app and printing doesn't work there — ask to update.
+  const [oldApk, setOldApk] = useState(false);
+  useEffect(() => {
+    const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
+    const wv = /; wv\)/.test(navigator.userAgent) || !!cap?.isNativePlatform?.();
+    setOldApk(wv && /Android/.test(navigator.userAgent) && !/HishabAndroid\/\d+/.test(navigator.userAgent));
+  }, []);
 
   function pickTheme(c: ThemeChoice) { applyTheme(c); setTheme(c); }
 
@@ -344,7 +369,15 @@ export default function AppShell({
             )}
           </Dropdown>
         </header>
-        <main className="hs-main"><OfflineBar businessId={activeBusinessId} />{children}</main>
+        <main className="hs-main">
+          {oldApk && (
+            <div className="no-print" style={{ background: "var(--amber-soft)", color: "var(--amber)", borderRadius: 8, padding: ".55rem .8rem", marginBottom: ".8rem", fontSize: 13, fontWeight: 600 }}>
+              📲 অ্যাপের নতুন সংস্করণ এসেছে — এতে Back বোতাম আর PDF/প্রিন্ট ঠিকমতো কাজ করে।{" "}
+              <a href="https://github.com/shekorbd2023/Hishab-App/releases/download/apk-latest/Hishab.apk" style={{ textDecoration: "underline" }}>এখানে চেপে নতুন APK নামিয়ে ইনস্টল করুন</a> (পুরোনোটার উপরেই, ডেটা হারাবে না)।
+            </div>
+          )}
+          <OfflineBar businessId={activeBusinessId} />{children}
+        </main>
         {exitHint && <div className="toast" role="status">অ্যাপ থেকে বের হতে আবার Back চাপুন</div>}
 
         {/* Phone bottom bar: the most-used screens one tap away. Hidden above 800px. */}

@@ -1,7 +1,7 @@
 "use client";
 // Shared UI kit — Karbar-style building blocks used by every screen.
 import { sendJson } from "@/lib/offline";
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 
 /* ============================== Icons ============================== */
@@ -114,11 +114,22 @@ export function Dropdown({
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
   const ref = useOutside<HTMLDivElement>(open, close);
+  const menuRef = useRef<HTMLDivElement>(null);
+  // Keep the menu on screen: a "right" menu whose button sits near the left edge (e.g. ⋮ wrapped onto a new
+  // line on a phone) used to open off-screen to the left, so its items (Add money, Edit…) couldn't be tapped.
+  const [side, setSide] = useState<"left" | "right">(align);
+  useLayoutEffect(() => {
+    if (!open) { setSide(align); return; }
+    const m = menuRef.current; if (!m) return;
+    const r = m.getBoundingClientRect(), W = window.innerWidth;
+    if (r.left < 4 && side === "right") setSide("left");
+    else if (r.right > W - 4 && side === "left") setSide("right");
+  }, [open, side, align]);
   return (
     <div ref={ref} style={{ position: "relative", display: "inline-flex" }}>
       {trigger(() => setOpen((o) => !o), open)}
       {open && (
-        <div className="menu" style={{ top: "calc(100% + 4px)", [align]: 0, minWidth: width } as React.CSSProperties}>
+        <div ref={menuRef} className="menu" style={{ top: "calc(100% + 4px)", [side]: 0, minWidth: width, maxWidth: "calc(100vw - 16px)" } as React.CSSProperties}>
           {children
             ? children(close)
             : (items || []).map((it, i) => {

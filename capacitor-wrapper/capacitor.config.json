@@ -9,5 +9,9 @@
     "allowNavigation": [
       "hishab-six.vercel.app"
     ]
+  },
+  "appendUserAgent": "HishabAndroid/3",
+  "android": {
+    "webContentsDebuggingEnabled": false
   }
 }
