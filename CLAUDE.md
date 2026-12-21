@@ -124,6 +124,11 @@ Android → Capacitor wrapper loads the site (`capacitor-wrapper/capacitor.confi
   Back asks the page `window.__hishabBack()` → "handled" | "exit" (AppShell: modal/menu → drawer → previous screen →
   exit only on Dashboard's 2nd press). `HishabNative.print(name)` opens Android's print / Save-as-PDF screen — WebView
   has no window.print(); AppShell swaps window.print for it, PrintBar calls it directly. Older APKs get an update banner.
+- Android app v4: `HishabNative.saveFile(name, mime, base64)` → phone's Downloads (WebView can't download blob: links).
+  ALL client downloads go through `saveBlob()` / `saveDataUrl()` in `src/lib/clientUtil.ts` — never a bare `<a download>`.
+  APK is signed with the fixed key `capacitor-wrapper/native/hishab-release.keystore` (copied in as the debug keystore)
+  and versionCode = workflow run number, so each new APK installs over the old one. Bump `APK_VERSION` (AppShell),
+  `appendUserAgent` and `version()` together when the native side changes. APKs before v4 had random keys: one-time uninstall.
 - Dropdown/MoreButton keep their menu on screen (flip side if it would open past an edge) — ⋮ near the left edge on
   phones used to open off-screen, hiding "Add money", "Edit investor" etc.
 - Nothing may be wider than the phone: grid/flex children need `minmax(0,1fr)` / `min-width:0`, or the whole

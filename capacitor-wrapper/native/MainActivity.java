@@ -1,6 +1,18 @@
 package app.hishab.mobile;
 
+import android.content.ContentValues;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
+import android.provider.MediaStore;
+import android.util.Base64;
+import android.widget.Toast;
+import androidx.core.content.FileProvider;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.OutputStream;
 import android.print.PrintAttributes;
 import android.print.PrintDocumentAdapter;
 import android.print.PrintManager;
@@ -19,6 +31,9 @@ import com.getcapacitor.BridgeActivity;
  *  • Printing: Android's WebView has no window.print(), so "Download PDF" / "Print" did nothing.
  *    The page calls HishabNative.print(name) instead, which opens Android's print screen
  *    (choose "Save as PDF" or a printer).
+ *  • Files (v4): WebView can't download blob: links, so Backup / Excel / CSV / card downloads did nothing.
+ *    The page calls HishabNative.saveFile(name, mime, base64): Android 10+ → the phone's Downloads folder;
+ *    older phones → app folder + the share sheet. Returns "ok" or "error: …".
  */
 public class MainActivity extends BridgeActivity {
   @Override
@@ -54,6 +69,44 @@ public class MainActivity extends BridgeActivity {
     }
 
     @JavascriptInterface
-    public int version() { return 3; }
+    public String saveFile(String name, String mime, String base64) {
+      try {
+        String safe = (name == null ? "hishab-file" : name).replaceAll("[\\\\/:*?\"<>|]", "_").trim();
+        if (safe.isEmpty()) safe = "hishab-file";
+        String type = (mime == null || mime.isEmpty()) ? "application/octet-stream" : mime.split(";")[0].trim();
+        byte[] data = Base64.decode(base64, Base64.DEFAULT);
+        if (Build.VERSION.SDK_INT >= 29) {
+          ContentValues cv = new ContentValues();
+          cv.put(MediaStore.MediaColumns.DISPLAY_NAME, safe);
+          cv.put(MediaStore.MediaColumns.MIME_TYPE, type);
+          cv.put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+          Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+          if (uri == null) return "error: no uri";
+          try (OutputStream os = getContentResolver().openOutputStream(uri)) { os.write(data); }
+          final String shown = safe;
+          runOnUiThread(() -> Toast.makeText(MainActivity.this, "Downloads ফোল্ডারে সেভ হয়েছে: " + shown, Toast.LENGTH_LONG).show());
+        } else {
+          File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+          if (dir == null) dir = getCacheDir();
+          File f = new File(dir, safe);
+          try (FileOutputStream os = new FileOutputStream(f)) { os.write(data); }
+          final Uri uri = FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".fileprovider", f);
+          final String t = type;
+          runOnUiThread(() -> {
+            Intent share = new Intent(Intent.ACTION_SEND);
+            share.setType(t);
+            share.putExtra(Intent.EXTRA_STREAM, uri);
+            share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(share, "Save / share"));
+          });
+        }
+        return "ok";
+      } catch (Exception e) {
+        return "error: " + e.getMessage();
+      }
+    }
+
+    @JavascriptInterface
+    public int version() { return 4; }
   }
 }

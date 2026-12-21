@@ -27,6 +27,12 @@ jobs:
           npx cap sync android
       - name: Build debug APK
         run: |
+          # Same signing key for every build (native/hishab-release.keystore), so a new APK installs over the
+          # old one. Before this, each build got a fresh random key and Android refused: "package conflicts".
+          mkdir -p ~/.android && cp native/hishab-release.keystore ~/.android/debug.keystore
+          # Higher version number on every build, so Android treats it as an update.
+          sed -i -E "s/versionCode [0-9]+/versionCode ${{ github.run_number }}/; s/versionName \"[^\"]*\"/versionName \"4.${{ github.run_number }}\"/" android/app/build.gradle
+          grep -E "versionCode|versionName" android/app/build.gradle
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug

@@ -1,4 +1,5 @@
 "use client";
+import { saveDataUrl } from "@/lib/clientUtil";
 import { useEffect, useRef, useState } from "react";
 
 type Data = { name: string; business: string; address: string; phone: string; email: string; logo: string };
@@ -57,7 +58,7 @@ export default function BusinessCardClient({ initial }: { initial: Data }) {
     draw();
     setTimeout(() => {
       const url = c.toDataURL("image/png");
-      const a = document.createElement("a"); a.href = url; a.download = `${(f.business || "business").replace(/[^a-z0-9]/gi, "_")}-card.png`; a.click();
+      void saveDataUrl(url, `${(f.business || "business").replace(/[^a-z0-9]/gi, "_")}-card.png`);
     }, 200);
   }
 

@@ -1,4 +1,5 @@
 "use client";
+import { saveBlob } from "@/lib/clientUtil";
 import { useState } from "react";
 import Link from "next/link";
 import { Icon } from "@/components/ui";
@@ -10,10 +11,7 @@ export default function JsonReportClient({ businessName, counts, snapshot }: { b
     try {
       const res = await fetch(`/api/export${report ? "?report=1" : ""}`);
       const blob = await res.blob();
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = `${businessName.replace(/[^a-z0-9]/gi, "_")}_${report ? "full_report" : "backup"}_${new Date().toISOString().slice(0, 10)}.json`;
-      document.body.appendChild(a); a.click(); a.remove();
+      await saveBlob(blob, `${businessName.replace(/[^a-z0-9]/gi, "_")}_${report ? "full_report" : "backup"}_${new Date().toISOString().slice(0, 10)}.json`);
     } finally { setBusy(null); }
   }
   return (

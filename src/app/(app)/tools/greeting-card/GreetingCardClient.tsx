@@ -1,4 +1,5 @@
 "use client";
+import { saveDataUrl } from "@/lib/clientUtil";
 import { useEffect, useRef, useState } from "react";
 
 const OCCASIONS = [
@@ -44,7 +45,7 @@ export default function GreetingCardClient({ business, logo }: { business: strin
 
   function downloadCard() {
     const c = canvasRef.current; if (!c) return; draw();
-    setTimeout(() => { const a = document.createElement("a"); a.href = c.toDataURL("image/png"); a.download = "greeting-card.png"; a.click(); }, 200);
+    setTimeout(() => { void saveDataUrl(c.toDataURL("image/png"), "greeting-card.png"); }, 200);
   }
 
   return (

@@ -1,4 +1,5 @@
 "use client";
+import { saveBlob } from "@/lib/clientUtil";
 import { useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -21,11 +22,8 @@ export default function BackupClient({ canRestore, businessName, counts, lastRes
     try {
       const res = await fetch("/api/export");
       const blob = await res.blob();
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = `${businessName.replace(/[^a-z0-9]/gi, "_")}_backup_${new Date().toISOString().slice(0, 10)}.json`;
-      document.body.appendChild(a); a.click(); a.remove();
-      toast("Backup downloaded");
+      const ok = await saveBlob(blob, `${businessName.replace(/[^a-z0-9]/gi, "_")}_backup_${new Date().toISOString().slice(0, 10)}.json`);
+      toast(ok ? "Backup downloaded" : "Could not save the file");
     } finally { setBusy(false); }
   }
 
