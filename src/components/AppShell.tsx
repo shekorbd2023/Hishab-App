@@ -82,6 +82,21 @@ const SECTIONS: { title: string; items: NavEntry[] }[] = [
   },
 ];
 
+/**
+ * Phone drawer: the same menu, but the rarely used pages (tools, import, tutorials, what's new,
+ * audit log) sit in one "আরও" group, closed until tapped. Every page is still there.
+ */
+const MORE_HREFS = ["/import/parties", "/import/items", "/tools/business-card", "/tools/greeting-card", "/tools/barcode", "/tools/bill-gallery", "/tutorials", "/whats-new", "/audit"];
+const PHONE_SECTIONS: { title: string; items: NavEntry[] }[] = (() => {
+  const leaves = (n: NavEntry): NavLeaf[] => (isGroup(n) ? n.children : [n]);
+  const more: NavLeaf[] = MORE_HREFS.map((h) => SECTIONS.flatMap((x) => x.items.flatMap(leaves)).find((l) => l.href === h)!).filter(Boolean);
+  const keep = (n: NavEntry) => !leaves(n).every((l) => MORE_HREFS.includes(l.href));
+  return SECTIONS.map((x, k) => ({
+    title: x.title,
+    items: [...x.items.filter(keep), ...(k === SECTIONS.length - 1 ? [{ key: "more", label: "more_menu", icon: "tools", children: more } as NavGroup] : [])],
+  }));
+})();
+
 /** Bottom-bar "+" follows the section you are in (purchase → new purchase bill, expense → new expense …). */
 function quickAdd(path: string): { href: string; label: string } {
   const on = (...ps: string[]) => ps.some((p) => path === p || path.startsWith(p + "/"));
@@ -145,10 +160,10 @@ export default function AppShell({
 
   // Auto-open the submenu that contains the active route.
   useEffect(() => {
-    for (const s of SECTIONS) for (const n of s.items) {
+    for (const s of phone ? PHONE_SECTIONS : SECTIONS) for (const n of s.items) {
       if (isGroup(n) && n.children.some((c) => leafActive(pathname, c))) setOpen((o) => (o[n.key] ? o : { ...o, [n.key]: true }));
     }
-  }, [pathname]);
+  }, [pathname, phone]);
 
   const toggleSidebar = useCallback(() => {
     if (window.matchMedia("(max-width: 800px)").matches) { setDrawer((d) => !d); return; }
@@ -269,7 +284,7 @@ export default function AppShell({
         />
 
         <nav className="hs-nav">
-          {SECTIONS.map((s) => (
+          {(phone ? PHONE_SECTIONS : SECTIONS).map((s) => (
             <div key={s.title} className="hs-sec">
               <div className="hs-sec-title">{mini ? <span className="hs-sec-rule" /> : t(s.title)}</div>
               {s.items.filter((n) => !("href" in n && n.href === "/investors" && role === "Staff")).map((n) => {

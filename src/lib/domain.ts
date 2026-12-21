@@ -56,7 +56,7 @@ export async function accountBalances(businessId: string): Promise<Record<string
     () => all<{ from_account_id: string; s: number }>("SELECT from_account_id, SUM(amount) s FROM transfers WHERE business_id = ? AND from_account_id IS NOT NULL GROUP BY from_account_id", B),
     () => all<{ to_account_id: string; s: number }>("SELECT to_account_id, SUM(amount) s FROM transfers WHERE business_id = ? AND to_account_id IS NOT NULL GROUP BY to_account_id", B),
     () => all<{ account_id: string; kind: string; s: number }>("SELECT account_id, kind, SUM(amount) s FROM account_adjustments WHERE business_id = ? GROUP BY account_id, kind", B),
-    () => all<{ account_id: string; kind: string; s: number }>("SELECT account_id, kind, SUM(amount) s FROM investment_moves WHERE business_id = ? AND account_id IS NOT NULL GROUP BY account_id, kind", B),
+    () => all<{ account_id: string; kind: string; s: number }>("SELECT m.account_id, m.kind, SUM(m.amount) s FROM investment_moves m JOIN investments i ON i.id = m.investment_id AND i.business_id = m.business_id WHERE m.business_id = ? AND m.account_id IS NOT NULL GROUP BY m.account_id, m.kind", B),
   );
   for (const a of accts) bal[a.id] = a.opening_balance || 0;
   for (const p of pay) {
@@ -187,7 +187,7 @@ export async function accountLedger(businessId: string, accountId: string): Prom
   q4.catch(() => {}); // handled where awaited below
   const q5 = all<{ id: string; kind: string; amount: number; date: string; created_at: string; note: string | null; investment_id: string; number: number; vname: string }>(
       `SELECT m.id, m.kind, m.amount, m.date, m.created_at, m.note, m.investment_id, i.number, v.name vname FROM investment_moves m
-     JOIN investments i ON i.id=m.investment_id JOIN investors v ON v.id=i.investor_id WHERE m.business_id=? AND m.account_id=?`, [businessId, accountId]);
+     JOIN investments i ON i.id=m.investment_id AND i.business_id=m.business_id JOIN investors v ON v.id=i.investor_id WHERE m.business_id=? AND m.account_id=?`, [businessId, accountId]);
   q5.catch(() => {}); // handled where awaited below
   const rows: Omit<LedgerRow, "balance">[] = [];
   for (const m of (await q5)) {
