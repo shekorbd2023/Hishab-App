@@ -103,6 +103,9 @@ const hideBottomBar = (path: string) => path.startsWith("/documents/") || path =
 const matches = (path: string, href: string) => path === href || path.startsWith(href + "/");
 const leafActive = (path: string, n: NavLeaf) => matches(path, n.href) || (n.also || []).some((a) => matches(path, a));
 
+/** Bump with capacitor-wrapper (HishabNative.version / appendUserAgent) when a new APK is needed. */
+const APK_VERSION = 4;
+
 export default function AppShell({
   user, role, businesses, activeBusinessId, businessName, businessLogo, notices, children,
 }: {
@@ -236,12 +239,13 @@ export default function AppShell({
     window.print = () => { try { native.print(document.title || "Hishab"); } catch { orig.call(window); } };
     return () => { window.print = orig; };
   }, []);
-  // Android app older than v3: Back closes the app and printing doesn't work there — ask to update.
+  // Android app older than the current APK (see APK_VERSION) — ask to update.
   const [oldApk, setOldApk] = useState(false);
   useEffect(() => {
     const cap = (window as unknown as { Capacitor?: { isNativePlatform?: () => boolean } }).Capacitor;
     const wv = /; wv\)/.test(navigator.userAgent) || !!cap?.isNativePlatform?.();
-    setOldApk(wv && /Android/.test(navigator.userAgent) && !/HishabAndroid\/\d+/.test(navigator.userAgent));
+    const v = Number(/HishabAndroid\/(\d+)/.exec(navigator.userAgent)?.[1] || 0);
+    setOldApk(wv && /Android/.test(navigator.userAgent) && v < APK_VERSION);
   }, []);
 
   function pickTheme(c: ThemeChoice) { applyTheme(c); setTheme(c); }
@@ -372,8 +376,9 @@ export default function AppShell({
         <main className="hs-main">
           {oldApk && (
             <div className="no-print" style={{ background: "var(--amber-soft)", color: "var(--amber)", borderRadius: 8, padding: ".55rem .8rem", marginBottom: ".8rem", fontSize: 13, fontWeight: 600 }}>
-              📲 অ্যাপের নতুন সংস্করণ এসেছে — এতে Back বোতাম আর PDF/প্রিন্ট ঠিকমতো কাজ করে।{" "}
-              <a href="https://github.com/shekorbd2023/Hishab-App/releases/download/apk-latest/Hishab.apk" style={{ textDecoration: "underline" }}>এখানে চেপে নতুন APK নামিয়ে ইনস্টল করুন</a> (পুরোনোটার উপরেই, ডেটা হারাবে না)।
+              📲 অ্যাপের নতুন সংস্করণ এসেছে — Back, PDF/প্রিন্ট আর Backup/Excel ডাউনলোড ঠিকমতো কাজ করে।{" "}
+              <a href="https://github.com/shekorbd2023/Hishab-App/releases/download/apk-latest/Hishab.apk" style={{ textDecoration: "underline" }}>এখানে চেপে নতুন APK নামান</a>।
+              {" "}&quot;package conflicts&quot; দেখালে শুধু এই একবার পুরোনো Hishab অ্যাপটা Uninstall করে নতুনটা ইনস্টল করুন — সব হিসাব অনলাইনে থাকে, কিছু হারাবে না (ইন্টারনেট চালু রেখে করুন)।
             </div>
           )}
           <OfflineBar businessId={activeBusinessId} />{children}

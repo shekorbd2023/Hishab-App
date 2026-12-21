@@ -10,7 +10,7 @@
       "hishab-six.vercel.app"
     ]
   },
-  "appendUserAgent": "HishabAndroid/3",
+  "appendUserAgent": "HishabAndroid/4",
   "android": {
     "webContentsDebuggingEnabled": false
   }

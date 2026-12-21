@@ -1,4 +1,5 @@
 "use client";
+import { saveBlob as saveFileBlob } from "@/lib/clientUtil";
 // Common Karbar-style report screen: ← title, Print PDF + Download Excel ▾, filters, KPI tiles,
 // table with totals, print letterhead. Data comes pre-built from src/lib/reports.ts.
 import React, { useMemo, useState, useTransition } from "react";
@@ -19,12 +20,7 @@ function csvCell(v: unknown) {
   const s = v === null || v === undefined ? "" : String(v);
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
-function saveBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
+function saveBlob(blob: Blob, filename: string) { void saveFileBlob(blob, filename); }
 export function downloadCsvSheet(sheet: Sheet, filename: string) {
   const lines = [sheet.header.map(csvCell).join(","), ...sheet.rows.map((r) => r.map(csvCell).join(","))];
   saveBlob(new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" }), filename);

@@ -1,4 +1,5 @@
 "use client";
+import { saveBlob } from "@/lib/clientUtil";
 // Karbar-style "Import … in 3 Steps": download sample → upload & review/fix inline → confirm & import.
 import React, { useMemo, useRef, useState } from "react";
 import Link from "next/link";
@@ -135,7 +136,7 @@ export default function ImportWizard({ kind, existing }: { kind: "parties" | "it
     const esc = (s: string) => (/[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
     const lines = [specs.map((s) => s.header).join(","), specs.map((s) => esc(s.sample[0])).join(","), specs.map((s) => esc(s.sample[1])).join(",")];
     const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
-    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = `Hishab ${noun} Import Sample.csv`; a.click();
+    void saveBlob(blob, `Hishab ${noun} Import Sample.csv`);
   }
 
   function cleanValue(s: Spec, v: string): string {
