@@ -22,6 +22,8 @@ jobs:
         run: |
           npm install
           npx cap add android
+          # our MainActivity: Back button asks the page first; Android print screen for "Download PDF"
+          cp native/MainActivity.java android/app/src/main/java/app/hishab/mobile/MainActivity.java
           npx cap sync android
       - name: Build debug APK
         run: |

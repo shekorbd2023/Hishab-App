@@ -33,6 +33,9 @@ export async function printPaper(fileName?: string) {
   if (fileName) document.title = fileName;
   const restore = () => { document.title = old; window.removeEventListener("afterprint", restore); };
   window.addEventListener("afterprint", restore);
+  // Android app: its WebView has no window.print(), so ask the app for Android's print / "Save as PDF" screen.
+  const native = (window as unknown as { HishabNative?: { print: (name: string) => void } }).HishabNative;
+  if (native) { native.print(fileName || old || "Hishab"); setTimeout(restore, 4000); return; }
   window.print();
   setTimeout(restore, 1500);
 }
@@ -70,6 +73,22 @@ export default function PrintBar({
     }, 350);
     return () => clearTimeout(t);
   }, [auto, fileName, thermal]);
+
+  // Phones: shrink the A4/A5 paper to the screen width (screen only — print uses its own sizes).
+  useEffect(() => {
+    const fit = () => {
+      const paper = document.querySelector<HTMLElement>(".pv-paper.a4, .pv-paper.a5");
+      if (!paper) return;
+      paper.style.removeProperty("--pv-zoom");
+      const avail = window.innerWidth - 16;
+      const w = paper.classList.contains("a5") ? 148 * 96 / 25.4 : 210 * 96 / 25.4; // the paper's real width in px
+      if (window.innerWidth <= 800 && w > avail) paper.style.setProperty("--pv-zoom", String(Math.max(0.3, avail / w)));
+    };
+    fit();
+    const t = setTimeout(fit, 300);
+    window.addEventListener("resize", fit);
+    return () => { clearTimeout(t); window.removeEventListener("resize", fit); };
+  }, [thermal]);
 
   useEffect(() => {
     const before = () => fitThermalPage();

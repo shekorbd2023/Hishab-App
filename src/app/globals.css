@@ -950,3 +950,29 @@ html[data-splash="seen"] .hs-splash { display: none; }
   a, button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
   .btn:active, .hs-bnav a:active, .list-row:active { opacity: .7; }
 }
+
+/* Investor entries as cards on phones (the table needed sideways scrolling; Date and Entry were off-screen) */
+@media (max-width: 640px) {
+  table.inv-moves { display: block !important; overflow: visible !important; }
+  table.inv-moves thead { display: none; }
+  table.inv-moves tbody { display: grid; gap: .45rem; }
+  table.inv-moves tr { display: grid; grid-template-columns: 1fr auto; grid-template-areas: "entry amt" "date acc" "period period" "act act";
+    gap: .1rem .6rem; padding: .55rem .65rem; border: 1px solid var(--border); border-radius: 10px; }
+  table.inv-moves td { border: 0 !important; padding: 0 !important; }
+  .inv-moves .im-entry { grid-area: entry; font-weight: 600; } .inv-moves .im-amt { grid-area: amt; font-weight: 700; }
+  .inv-moves .im-date { grid-area: date; color: var(--muted); font-size: 12.5px; } .inv-moves .im-acc { grid-area: acc; text-align: right; }
+  .inv-moves .im-period { grid-area: period; font-size: 12px; } .inv-moves .im-period:empty, .inv-moves .im-act:empty { display: none; }
+  .inv-moves .im-act { grid-area: act; text-align: left !important; margin-top: .25rem; }
+}
+
+/* Invoice / receipt preview on phones: the bar and the grey stage used desktop margins and spilled
+   past the screen; the A4/A5 paper is shrunk to fit (PrintBar sets --pv-zoom; printing is unaffected). */
+@media screen and (max-width: 800px) {
+  .pv-bar { margin: -.85rem -.75rem 0; padding: .55rem .75rem; top: 52px; gap: .45rem; }
+  .pv-actions { gap: .35rem; } .pv-actions .btn { padding: 0 .6rem; }
+  .pv-stage { margin: 0 -.75rem -1rem; padding: .75rem .5rem 2rem; overflow-x: hidden; }
+  .pv-paper.a4, .pv-paper.a5 { zoom: var(--pv-zoom, 1); flex-shrink: 0; }
+  table.tbl { font-size: 12px; } table.tbl th, table.tbl td { padding: .5rem .5rem; }
+}
+@media print { .pv-paper { zoom: 1 !important; } }
+.bc-svg svg { max-width: 100%; height: auto; }

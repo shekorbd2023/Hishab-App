@@ -1,7 +1,7 @@
 // Investors (Owner/Admin write; Partner read-only via pages).
 import { NextResponse } from "next/server";
 import { requireCtx, belongs } from "@/lib/auth";
-import { get, run, all } from "@/lib/db";
+import { get, run, all, tx } from "@/lib/db";
 import { uid, nowIso, todayIso } from "@/lib/util";
 import { logAudit } from "@/lib/audit";
 import { tk } from "@/lib/format";
@@ -113,8 +113,22 @@ export async function POST(req: Request) {
       const sc = await schemeOf(b.schemeId);
       if (sc === undefined) return bad("Scheme not found");
       const sharePct = sc ? sc.pool_pct : Number(b.sharePct), endDate = iso(b.endDate);
+      // start date can be fixed for a term that did not come from a roll-over (its first money entry moves with it)
+      const startDate = !inv.rolled_from_id && iso(b.startDate) ? iso(b.startDate)! : inv.start_date;
       if (!(sharePct > 0 && sharePct <= 100)) return bad("Profit share must be between 0 and 100%");
-      if (!endDate || endDate <= inv.start_date) return bad("Tenure end must be after the start date");
+      if (!endDate || endDate <= startDate) return bad("Tenure end must be after the start date");
+      const mv = await all<{ id: string; kind: string; date: string }>("SELECT id, kind, date FROM investment_moves WHERE investment_id=? AND business_id=? ORDER BY date, created_at", [inv.id, bid]);
+      if (startDate !== inv.start_date) {
+        const first = mv.find((x) => x.kind === "capital_in" && x.date === inv.start_date);
+        const others = mv.filter((x) => x !== first);
+        if (others.some((x) => x.date < startDate)) return bad("Some entries are dated before this start date — fix those first.");
+        if (sc && (startDate < sc.start_date || startDate > sc.end_date)) return bad(`The start date must be inside the scheme (${sc.start_date} → ${sc.end_date})`);
+        await tx(async () => {
+          await run("UPDATE investments SET start_date=? WHERE id=? AND business_id=?", [startDate, inv.id, bid]);
+          if (first) await run("UPDATE investment_moves SET date=? WHERE id=?", [startDate, first.id]);
+        });
+      }
+      if (mv.some((x) => x.date > endDate && x.kind !== "rollover_out" && x.kind !== "principal_return" && x.kind !== "profit_paid" && x.kind !== "profit_reinvested")) return bad("Money was added after this end date — move the end date later.");
       await run("UPDATE investments SET share_pct=?, end_date=?, scheme_id=?, note=? WHERE id=? AND business_id=?", [sharePct, endDate, sc ? sc.id : null, txt(b.note), inv.id, bid]);
       await audit("update", "investment", inv.id, `Investment #${inv.number}: ${sc ? `scheme ${sc.name}` : `${sharePct}%`} until ${endDate}`);
       return NextResponse.json({ ok: true });
@@ -187,6 +201,28 @@ export async function POST(req: Request) {
       }, ctx.user.id);
       await audit("create", "investment", r.id, `Investment #${inv.number} (${inv.investor}) rolled over into #${r.number}: ${tk(r.carried)} carried + ${tk(extra)} new cash = ${tk(r.amount)}, ${sc ? `scheme ${sc.name}` : `${sharePct}%`} ${r.start} → ${r.end}`);
       return NextResponse.json({ ok: true, ...r });
+    }
+    case "update_move": {
+      // Fix a money-in entry (wrong amount, date or account). Only cash put in can be edited here;
+      // profit / pay-back entries are deleted and recorded again, roll-overs follow the earlier term.
+      const m = await get<{ id: string; kind: string; investment_id: string; amount: number; date: string }>(
+        "SELECT id, kind, investment_id, amount, date FROM investment_moves WHERE id=? AND business_id=?", [String(b.id || ""), bid]);
+      if (!m) return bad("Not found", 404);
+      if (m.kind !== "capital_in") return bad("Only money received can be edited. Delete this entry and record it again.", 409);
+      const inv = await invOf(m.investment_id);
+      if (!inv) return bad("Not found", 404);
+      const amount = pos(b.amount), date = iso(b.date) || m.date;
+      if (!amount) return bad("Enter the amount");
+      if (date < inv.start_date || date > inv.end_date) return bad(`The date must be inside this investment's term (${inv.start_date} → ${inv.end_date})`);
+      const accountId = await acct(b.accountId);
+      if (accountId === undefined) return bad("Account not found");
+      const delta = Math.round((amount - m.amount) * 100) / 100;
+      await tx(async () => {
+        await run("UPDATE investment_moves SET amount=?, date=?, account_id=?, note=COALESCE(?, note) WHERE id=? AND business_id=?", [amount, date, accountId, txt(b.note), m.id, bid]);
+        if (delta) await run("UPDATE investments SET amount = amount + ? WHERE id=? AND business_id=?", [delta, inv.id, bid]);
+      });
+      await audit("update", "investment", inv.id, `Investment #${inv.number} (${inv.investor}): money received ${tk(m.amount)} on ${m.date} → ${tk(amount)} on ${date}`);
+      return NextResponse.json({ ok: true });
     }
     case "delete_move": {
       const m = await get<{ id: string; kind: string; investment_id: string; amount: number }>(

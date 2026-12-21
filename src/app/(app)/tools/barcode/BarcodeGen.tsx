@@ -17,13 +17,13 @@ export default function BarcodeGen() {
   }
 
   return (
-    <div style={{ maxWidth: 640 }}>
+    <div style={{ maxWidth: 640, minWidth: 0 }}>
       <h1 style={{ fontSize: "1.5rem", fontWeight: 800, marginBottom: "1rem" }}>Barcode Generator</h1>
-      <div className="card" style={{ padding: "1.25rem", display: "grid", gap: ".75rem" }}>
+      <div className="card" style={{ padding: "1.25rem", display: "grid", gap: ".75rem", gridTemplateColumns: "minmax(0, 1fr)" }}>
         <div><label className="label">Text or number (Code 128)</label><input className="input" value={text} onChange={(e) => setText(e.target.value)} /></div>
         <div style={{ maxWidth: 160 }}><label className="label">Copies to print</label><input className="input" type="number" min={1} value={copies} onChange={(e) => setCopies(Number(e.target.value))} /></div>
         <div style={{ background: "#fff", borderRadius: 10, padding: "1rem", textAlign: "center", border: "1px solid var(--border)" }}>
-          <div dangerouslySetInnerHTML={{ __html: svg }} />
+          <div className="bc-svg" dangerouslySetInnerHTML={{ __html: svg }} />
           <div style={{ fontFamily: "monospace", letterSpacing: 2, marginTop: 6, color: "#000" }}>{text}</div>
         </div>
         <div style={{ display: "flex", gap: ".5rem", flexWrap: "wrap" }}>

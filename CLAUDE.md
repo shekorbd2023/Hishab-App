@@ -120,10 +120,15 @@ Android → Capacitor wrapper loads the site (`capacitor-wrapper/capacitor.confi
   the desktop "mini" preference is ignored on phones. Bottom quick bar `.hs-bnav` (Dashboard, Sales, +, Parties, Inventory).
   The "+" follows the section (`quickAdd()` in AppShell: purchase → new purchase bill, expense → `?new=1` …).
   The bar is hidden on screens with their own Save bar (`hideBottomBar()`: /documents/*, /pos, item add/edit).
-- Android Back (Capacitor `@capacitor/app`, handled in AppShell): closes modal/menu → drawer → previous screen;
-  exits only from Dashboard after a second press. Needs the APK rebuilt (Build Android APK workflow).
+- Android app v3 (`capacitor-wrapper/native/MainActivity.java`, copied in by the APK workflow; UA has `HishabAndroid/3`):
+  Back asks the page `window.__hishabBack()` → "handled" | "exit" (AppShell: modal/menu → drawer → previous screen →
+  exit only on Dashboard's 2nd press). `HishabNative.print(name)` opens Android's print / Save-as-PDF screen — WebView
+  has no window.print(); AppShell swaps window.print for it, PrintBar calls it directly. Older APKs get an update banner.
+- Dropdown/MoreButton keep their menu on screen (flip side if it would open past an edge) — ⋮ near the left edge on
+  phones used to open off-screen, hiding "Add money", "Edit investor" etc.
 - Nothing may be wider than the phone: grid/flex children need `minmax(0,1fr)` / `min-width:0`, or the whole
   page zooms out. See "Phone fixes (v0.6)" at the end of globals.css.
+- Invoice preview on phones: the A4/A5 paper keeps its real width and is shrunk with `--pv-zoom` (PrintBar).
 - ≤640px: `.m-hide` hides secondary columns/buttons; document lists (`.dl-tbl`) and bill lines (`.de-tbl`)
   render as cards via CSS grid-template-areas — keep the `dl-*` / `de-*` cell classes when editing those tables.
 
