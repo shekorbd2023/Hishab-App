@@ -353,7 +353,7 @@ export function ShareProfit({ onClose, onSaved, canEdit }: { onClose: () => void
   const P = useMemo(presets, []);
   const [from, setFrom] = useState(P[0].from), [to, setTo] = useState(P[0].to);
   const [data, setData] = useState<Preview | null>(null), [loading, setLoading] = useState(false);
-  const [lines, setLines] = useState<Record<string, { on: boolean; amount: string; mode: "pay" | "reinvest" }>>({});
+  const [lines, setLines] = useState<Record<string, { on: boolean; amount: string; mode: "pay" | "reinvest"; again?: boolean }>>({});
   const [date, setDate] = useState(today()), [accountId, setAccountId] = useState("");
   const [busy, setBusy] = useState(false), [e, setE] = useState<string>();
   useEffect(() => {
@@ -366,7 +366,11 @@ export function ShareProfit({ onClose, onSaved, canEdit }: { onClose: () => void
       if (d.error) { setE(d.error); setData(null); return; }
       setData(d);
       setAccountId((a) => a || d.accounts[0]?.id || "");
-      setLines(Object.fromEntries(d.rows.map((r: Preview["rows"][number]) => [r.id, { on: r.share > 0 && r.already === 0, amount: String(r.share), mode: "pay" as const }])));
+      // pre-fill only what is still owed for this period (share − already recorded)
+      setLines(Object.fromEntries(d.rows.map((r: Preview["rows"][number]) => {
+        const left = Math.max(0, Math.round((r.share - r.already) * 100) / 100);
+        return [r.id, { on: left > 0 && r.already === 0, amount: String(left), mode: "pay" as const }];
+      })));
     });
     return () => { stop = true; };
   }, [from, to]);
@@ -374,7 +378,7 @@ export function ShareProfit({ onClose, onSaved, canEdit }: { onClose: () => void
   const totalPay = chosen.filter((r) => lines[r.id].mode === "pay").reduce((a, r) => a + Number(lines[r.id].amount), 0);
   async function save() {
     setBusy(true); setE(undefined);
-    const { ok, data: d } = await post("/api/investors", { op: "record_profit", from, to, date, accountId: totalPay > 0 ? accountId : null, items: chosen.map((r) => ({ investmentId: r.id, amount: Number(lines[r.id].amount), mode: lines[r.id].mode })) });
+    const { ok, data: d } = await post("/api/investors", { op: "record_profit", from, to, date, accountId: totalPay > 0 ? accountId : null, items: chosen.map((r) => ({ investmentId: r.id, amount: Number(lines[r.id].amount), mode: lines[r.id].mode, allowOverlap: r.already > 0 && !!lines[r.id].again })) });
     if (ok) onSaved(); else { setBusy(false); setE(d.error); }
   }
   const np = data?.rows[0]?.netProfit;
@@ -402,12 +406,19 @@ export function ShareProfit({ onClose, onSaved, canEdit }: { onClose: () => void
                 <thead><tr><th></th><th>Investor</th><th>Days counted</th><th className="num">Net profit</th><th className="num">Share</th><th className="num">Amount</th><th>Action</th></tr></thead>
                 <tbody>{data.rows.map((r) => {
                   const l = lines[r.id] || { on: false, amount: "0", mode: "pay" as const };
-                  const setL = (p: Partial<typeof l>) => setLines({ ...lines, [r.id]: { ...l, ...p } });
+                  const setL = (p: Partial<typeof l>) => {
+                    // turning on a row whose period was already paid: ask once
+                    if (p.on && !l.on && r.already > 0 && !l.again) {
+                      if (!confirm("এই সময়ের লাভ আগে দেওয়া হয়েছে। আবার দেবেন?")) return;
+                      p = { ...p, again: true };
+                    }
+                    setLines({ ...lines, [r.id]: { ...l, ...p } });
+                  };
                   return (
                     <tr key={r.id}>
                       <td><input type="checkbox" checked={l.on} disabled={!canEdit} onChange={(ev) => setL({ on: ev.target.checked })} /></td>
                       <td><div style={{ fontWeight: 600 }}>{r.investor}</div><div className="sub">#{r.number} · {tk(r.principal)}</div>
-                        {r.already > 0 && <div style={{ color: "var(--amber)", fontSize: ".75rem" }}>⚠ {tk(r.already)} already recorded for this period</div>}</td>
+                        {r.already > 0 && <div style={{ color: "var(--amber)", fontSize: ".75rem" }}>⚠ এই সময়ের লাভ আগেই {tk(r.already)} দেওয়া/যোগ করা হয়েছে</div>}</td>
                       <td className="sub">{fmtDate(r.from)} → {fmtDate(r.to)}</td>
                       <td className="num">{tk(r.netProfit)}</td>
                       <td className="num">{r.sharePct}%{r.scheme && <div className="sub" style={{ fontSize: ".72rem" }}>pool {r.poolPct}% × {r.poolCapitalDays ? Math.round(((r.capitalDays || 0) / r.poolCapitalDays) * 1000) / 10 : 0}% of capital-days</div>}<div className="pos" style={{ fontWeight: 600 }}>{tk(r.share)}</div></td>

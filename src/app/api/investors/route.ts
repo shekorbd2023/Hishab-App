@@ -139,18 +139,22 @@ export async function POST(req: Request) {
       if (!(sharePct > 0 && sharePct <= 100)) return bad("Profit share must be between 0 and 100%");
       if (!endDate || endDate <= startDate) return bad("Tenure end must be after the start date");
       const mv = await all<{ id: string; kind: string; date: string }>("SELECT id, kind, date FROM investment_moves WHERE investment_id=? AND business_id=? ORDER BY date, created_at", [inv.id, bid]);
+      // every check first …
+      const first = startDate !== inv.start_date ? mv.find((x) => x.kind === "capital_in" && x.date === inv.start_date) : undefined;
       if (startDate !== inv.start_date) {
-        const first = mv.find((x) => x.kind === "capital_in" && x.date === inv.start_date);
         const others = mv.filter((x) => x !== first);
-        if (others.some((x) => x.date < startDate)) return bad("Some entries are dated before this start date — fix those first.");
-        if (sc && (startDate < sc.start_date || startDate > sc.end_date)) return bad(`The start date must be inside the scheme (${sc.start_date} → ${sc.end_date})`);
-        await tx(async () => {
-          await run("UPDATE investments SET start_date=? WHERE id=? AND business_id=?", [startDate, inv.id, bid]);
-          if (first) await run("UPDATE investment_moves SET date=? WHERE id=?", [startDate, first.id]);
-        });
+        if (others.some((x) => x.date < startDate)) return bad("এই শুরুর তারিখের আগের কিছু লেনদেন আছে। আগে সেগুলো ঠিক করুন।");
+        if (sc && (startDate < sc.start_date || startDate > sc.end_date)) return bad(`শুরুর তারিখ scheme-এর ভেতরে হতে হবে (${sc.start_date} → ${sc.end_date})`);
       }
-      if (mv.some((x) => x.date > endDate && x.kind !== "rollover_out" && x.kind !== "principal_return" && x.kind !== "withdrawal" && x.kind !== "profit_paid" && x.kind !== "profit_reinvested")) return bad("Money was added after this end date — move the end date later.");
-      await run("UPDATE investments SET share_pct=?, end_date=?, scheme_id=?, note=? WHERE id=? AND business_id=?", [sharePct, endDate, sc ? sc.id : null, txt(b.note), inv.id, bid]);
+      if (mv.some((x) => x !== first && x.date > endDate && x.kind !== "rollover_out" && x.kind !== "principal_return" && x.kind !== "withdrawal" && x.kind !== "profit_paid" && x.kind !== "profit_reinvested")) return bad("মেয়াদ শেষের তারিখের পরে টাকা যোগ হয়েছে। শেষের তারিখ আরও পরে দিন।");
+      // … then all writes together
+      await tx(async () => {
+        if (startDate !== inv.start_date) {
+          await run("UPDATE investments SET start_date=? WHERE id=? AND business_id=?", [startDate, inv.id, bid]);
+          if (first) await run("UPDATE investment_moves SET date=? WHERE id=? AND business_id=?", [startDate, first.id, bid]);
+        }
+        await run("UPDATE investments SET share_pct=?, end_date=?, scheme_id=?, note=? WHERE id=? AND business_id=?", [sharePct, endDate, sc ? sc.id : null, txt(b.note), inv.id, bid]);
+      });
       await audit("update", "investment", inv.id, `Investment #${inv.number}: ${sc ? `scheme ${sc.name}` : `${sharePct}%`} until ${endDate}`);
       return NextResponse.json({ ok: true });
     }
@@ -161,13 +165,17 @@ export async function POST(req: Request) {
       if (later && later.n) return bad("This term was rolled into a newer one. Delete the newer term first.", 409);
       const moves = await get<{ n: number }>("SELECT COUNT(*) n FROM investment_moves WHERE investment_id=? AND kind NOT IN ('capital_in','rollover_in')", [inv.id]);
       if (moves && moves.n) return bad("Profit or principal has been recorded for this investment. Delete those entries first.", 409);
-      await run("DELETE FROM investments WHERE id=? AND business_id=?", [inv.id, bid]);
-      if (inv.rolled_from_id) {
-        // undo the rollover on the previous term
-        await run("DELETE FROM investment_moves WHERE investment_id=? AND kind='rollover_out'", [inv.rolled_from_id]);
-        await run("DELETE FROM investment_moves WHERE investment_id=? AND kind='profit_reinvested' AND note='Due profit rolled into the new term'", [inv.rolled_from_id]);
-        await run("UPDATE investments SET status='active', closed_at=NULL WHERE id=? AND business_id=?", [inv.rolled_from_id, bid]);
-      }
+      await tx(async () => {
+        // its own entries first — don't rely on ON DELETE CASCADE (PRAGMA foreign_keys isn't kept over Turso HTTP)
+        await run("DELETE FROM investment_moves WHERE investment_id=? AND business_id=?", [inv.id, bid]);
+        await run("DELETE FROM investments WHERE id=? AND business_id=?", [inv.id, bid]);
+        if (inv.rolled_from_id) {
+          // undo the rollover on the previous term
+          await run("DELETE FROM investment_moves WHERE investment_id=? AND business_id=? AND kind='rollover_out'", [inv.rolled_from_id, bid]);
+          await run("DELETE FROM investment_moves WHERE investment_id=? AND business_id=? AND kind='profit_reinvested' AND note='Due profit rolled into the new term'", [inv.rolled_from_id, bid]);
+          await run("UPDATE investments SET status='active', closed_at=NULL WHERE id=? AND business_id=?", [inv.rolled_from_id, bid]);
+        }
+      });
       await audit("delete", "investment", inv.id, `Deleted investment #${inv.number} (${inv.investor})`);
       return NextResponse.json({ ok: true });
     }
@@ -189,6 +197,13 @@ export async function POST(req: Request) {
         const mode = it.mode === "reinvest" ? "reinvest" : "pay";
         if (mode === "pay" && !accountId) return bad("Choose the account the profit is paid from");
         const s = await shareOf(bid, inv, from, to, c);
+        // the same days' profit already recorded? refuse unless this line says it is meant
+        const already = await get<{ n: number; s: number }>(
+          `SELECT COUNT(*) n, COALESCE(SUM(amount),0) s FROM investment_moves WHERE investment_id=? AND business_id=?
+             AND kind IN ('profit_paid','profit_reinvested') AND period_from IS NOT NULL AND period_to IS NOT NULL AND period_from<=? AND period_to>=?`,
+          [inv.id, bid, s.to, s.from]);
+        if (already && already.n > 0 && it.allowOverlap !== true)
+          return bad(`${inv.investor} (#${inv.number})-কে ${s.from} → ${s.to} সময়ের লাভ আগেই ${tk(already.s)} দেওয়া/যোগ করা হয়েছে। আবার দিতে চাইলে সেই লাইনে টিক দিয়ে নিশ্চিত করুন।`, 409);
         await recordProfit(bid, { investmentId: inv.id, amount, date, mode, accountId, from: s.from, to: s.to, netProfit: s.netProfit, sharePct: s.pct }, ctx.user.id);
         await audit("create", "investment", inv.id, `Investment #${inv.number} (${inv.investor}): profit ${tk(amount)} ${mode === "pay" ? "paid" : "reinvested"} for ${s.from} → ${s.to}`);
         n++;
@@ -232,6 +247,7 @@ export async function POST(req: Request) {
       if (m.kind !== "capital_in") return bad("Only money received can be edited. Delete this entry and record it again.", 409);
       const inv = await invOf(m.investment_id);
       if (!inv) return bad("Not found", 404);
+      if (inv.status !== "active") return bad("এই মেয়াদ শেষ হয়ে গেছে (টাকা ফেরত বা নতুন মেয়াদে গেছে), তাই এর টাকার পরিমাণ আর বদলানো যাবে না।", 409);
       const amount = pos(b.amount), date = iso(b.date) || m.date;
       if (!amount) return bad("Enter the amount");
       if (date < inv.start_date || date > inv.end_date) return bad(`The date must be inside this investment's term (${inv.start_date} → ${inv.end_date})`);
