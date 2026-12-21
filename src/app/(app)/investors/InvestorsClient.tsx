@@ -3,7 +3,7 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { PageHeader } from "@/components/Modal";
-import { Kpi, Seg, SearchBox, Empty, useToast } from "@/components/ui";
+import { Kpi, Seg, SearchBox, Empty, useToast, MoreButton } from "@/components/ui";
 import { tk, fmtDate } from "@/lib/format";
 import { InvestorForm, InvestmentForm, ShareProfit, SchemeForm, PhasePill, tenureText, type Inv, type InvestorRow, type Ref, type SchemeRow } from "./forms";
 
@@ -36,18 +36,20 @@ export default function InvestorsClient({ canEdit, list, investors, accounts, sc
 
   return (
     <div>
-      <PageHeader title="Investors · বিনিয়োগকারী" count={investors.length}>
-        <button className="btn" onClick={() => setModal("share")}>Share Profit</button>
-        {canEdit && <button className="btn" onClick={() => { setEditScheme(null); setModal("scheme"); }}>+ Scheme</button>}
-        {canEdit && <button className="btn" onClick={() => setModal("investor")}>+ Investor</button>}
-        {canEdit && <button className="btn btn-primary" onClick={() => setModal(investors.length ? "investment" : "investor")}>+ New Investment</button>}
+      <PageHeader title="বিনিয়োগকারী · Investors" count={investors.length}>
+        {canEdit && <button className="btn btn-primary" onClick={() => setModal(investors.length ? "investment" : "investor")}>+ নতুন বিনিয়োগ</button>}
+        <button className="btn" onClick={() => setModal("share")}>লাভ দিন</button>
+        {canEdit && <MoreButton items={[
+          { label: "নতুন investor যোগ", icon: "plus", onClick: () => setModal("investor") },
+          { label: "নতুন scheme (মুদারাবা পুল)", icon: "plus", onClick: () => { setEditScheme(null); setModal("scheme"); } },
+        ]} />}
       </PageHeader>
 
       <div className="kpis">
-        <Kpi value={tk(capital)} label={`Active capital · ${live.length} investment${live.length === 1 ? "" : "s"}`} />
-        <Kpi value={`${Math.round(avgPct * 100) / 100}%`} label="Net profit committed to investors" tone={avgPct > 50 ? "neg" : undefined} />
-        <Kpi value={tk(due)} label="Profit earned, not yet paid" tone={due > 0 ? "neg" : undefined} />
-        <Kpi value={tk(paidThisYear)} label={`Profit shared in ${today.slice(0, 4)}`} tone="pos" />
+        <Kpi value={tk(capital)} label={`ব্যবসায় investor-দের টাকা · ${live.length}টি বিনিয়োগ`} />
+        <Kpi value={tk(due)} label="লাভ পাওনা (এখনো দেওয়া হয়নি)" tone={due > 0 ? "neg" : undefined} />
+        <Kpi value={tk(paidThisYear)} label={`${today.slice(0, 4)}-এ লাভ দেওয়া হয়েছে`} tone="pos" />
+        <Kpi value={`${Math.round(avgPct * 100) / 100}%`} label="নেট লাভের যত % investor-দের" tone={avgPct > 50 ? "neg" : undefined} />
       </div>
 
       {schemes.length > 0 && (
@@ -58,9 +60,9 @@ export default function InvestorsClient({ canEdit, list, investors, accounts, sc
                 <div style={{ fontWeight: 700 }}>{s.name}</div>
                 {canEdit && <button className="btn" style={{ padding: ".15rem .5rem" }} onClick={() => { setEditScheme(s); setModal("scheme"); }}>Edit</button>}
               </div>
-              <div className="sub">{fmtDate(s.start_date)} → {fmtDate(s.end_date)}{s.notice_months ? ` · notice ${s.notice_months} mo.` : ""}</div>
-              <div style={{ marginTop: ".4rem", fontSize: ".9rem" }}>Investors share <b>{s.pool_pct}%</b> of net profit · business keeps {Math.round((100 - s.pool_pct) * 100) / 100}%</div>
-              <div className="sub" style={{ marginTop: ".2rem" }}>{s.members || 0} active investment{s.members === 1 ? "" : "s"} · capital {tk(s.capital || 0)}</div>
+              <div className="sub">{fmtDate(s.start_date)} → {fmtDate(s.end_date)}</div>
+              <div style={{ marginTop: ".4rem", fontSize: ".9rem" }}>Investor-রা পাবেন নেট লাভের <b>{s.pool_pct}%</b> · ব্যবসা রাখবে {Math.round((100 - s.pool_pct) * 100) / 100}%</div>
+              <div className="sub" style={{ marginTop: ".2rem" }}>{s.members || 0}টি বিনিয়োগ · মূলধন {tk(s.capital || 0)}</div>
             </div>
           ))}
         </div>
@@ -70,35 +72,35 @@ export default function InvestorsClient({ canEdit, list, investors, accounts, sc
         <div className="card" style={{ padding: ".7rem 1rem", marginBottom: "1rem", borderColor: "var(--amber)", display: "grid", gap: ".35rem" }}>
           {matured.map((i) => (
             <div key={i.id} className="row" style={{ justifyContent: "space-between", gap: ".5rem", flexWrap: "wrap" }}>
-              <span>⏰ <b>{i.investor}</b> #{i.number} matured on {fmtDate(i.end_date)} — {tk(i.principal)}{i.due > 0 ? ` + ${tk(i.due)} profit due` : ""}. Pay back or roll over.</span>
-              <Link className="btn" href={`/investors/${i.investor_id}`}>Open</Link>
+              <span>⏰ <b>{i.investor}</b>-এর মেয়াদ {fmtDate(i.end_date)}-এ শেষ — {tk(i.principal)}{i.due > 0 ? ` + লাভ ${tk(i.due)}` : ""}। নতুন মেয়াদে রাখুন বা ফেরত দিন।</span>
+              <Link className="btn" href={`/investors/${i.investor_id}`}>খুলুন</Link>
             </div>
           ))}
-          {soon.map((i) => <div key={i.id} className="sub">⌛ {i.investor} #{i.number} ends in {i.daysLeft} day{i.daysLeft === 1 ? "" : "s"} ({fmtDate(i.end_date)}).</div>)}
+          {soon.map((i) => <div key={i.id} className="sub">⌛ {i.investor}-এর মেয়াদ {i.daysLeft} দিন পর শেষ ({fmtDate(i.end_date)})।</div>)}
         </div>
       )}
 
       <div className="row" style={{ justifyContent: "space-between", gap: ".5rem", flexWrap: "wrap", marginBottom: ".6rem" }}>
-        <Seg value={tab} onChange={setTab} options={[{ v: "active", l: "Active" }, { v: "matured", l: `Matured${matured.length ? ` (${matured.length})` : ""}` }, { v: "past", l: "Closed / Rolled" }, { v: "all", l: "All" }]} />
-        <SearchBox value={q} onChange={setQ} placeholder="Search investor…" />
+        <Seg value={tab} onChange={setTab} options={[{ v: "active", l: "চলছে" }, { v: "matured", l: `মেয়াদ শেষ${matured.length ? ` (${matured.length})` : ""}` }, { v: "past", l: "আগের" }, { v: "all", l: "সব" }]} />
+        <SearchBox value={q} onChange={setQ} placeholder="নাম দিয়ে খুঁজুন…" />
       </div>
 
       <div className="card" style={{ overflowX: "auto" }}>
         {shown.length === 0 ? (
-          <Empty title={list.length ? "Nothing here" : "No investments yet"} text={list.length ? "Try another tab." : "Add an investor, then record their investment: amount, tenure and their % of net profit."} icon="users" />
+          <Empty title={list.length ? "এখানে কিছু নেই" : "এখনো কোনো বিনিয়োগ নেই"} text={list.length ? "অন্য ট্যাব দেখুন।" : "“+ নতুন বিনিয়োগ” চেপে investor-এর নাম, টাকা, মেয়াদ আর লাভের % লিখুন।"} icon="users" />
         ) : (
           <table className="tbl">
-            <thead><tr><th>Investor</th><th className="num">Principal</th><th className="num">Share</th><th>Tenure</th><th>Status</th><th className="num">Profit earned</th><th className="num">Paid / reinvested</th><th className="num">Due</th></tr></thead>
+            <thead><tr><th>Investor</th><th className="num">মূলধন</th><th className="num">লাভের ভাগ</th><th className="m-hide">মেয়াদ</th><th>অবস্থা</th><th className="num m-hide">লাভ হয়েছে</th><th className="num m-hide">দেওয়া হয়েছে</th><th className="num">পাওনা</th></tr></thead>
             <tbody>
               {shown.map((i) => (
                 <tr key={i.id} className="clickable" onClick={() => router.push(`/investors/${i.investor_id}`)}>
-                  <td><div style={{ fontWeight: 600 }}>{i.investor}</div><div className="sub">#{i.number}{i.rolled_from_id ? " · rolled over" : ""}</div></td>
+                  <td><div style={{ fontWeight: 600 }}>{i.investor}</div><div className="sub">#{i.number}</div></td>
                   <td className="num">{tk(i.principal)}</td>
                   <td className="num">{i.scheme ? <><div>{Math.round(i.effPct * 100) / 100}%</div><div className="sub" style={{ fontSize: ".72rem" }}>{i.scheme}</div></> : `${i.share_pct}%`}</td>
-                  <td><div>{fmtDate(i.start_date)} → {fmtDate(i.end_date)}</div><div className="sub">{tenureText(i.start_date, i.end_date)}</div></td>
+                  <td className="m-hide"><div>{fmtDate(i.start_date)} → {fmtDate(i.end_date)}</div><div className="sub">{tenureText(i.start_date, i.end_date)}</div></td>
                   <td><PhasePill inv={i} /></td>
-                  <td className="num">{tk(i.earned)}</td>
-                  <td className="num">{tk(i.profitPaid + i.profitReinvested)}</td>
+                  <td className="num m-hide">{tk(i.earned)}</td>
+                  <td className="num m-hide">{tk(i.profitPaid + i.profitReinvested)}</td>
                   <td className={`num ${i.due > 0 ? "neg" : ""}`}>{tk(i.due)}</td>
                 </tr>
               ))}
@@ -109,16 +111,16 @@ export default function InvestorsClient({ canEdit, list, investors, accounts, sc
 
       {withoutInv.length > 0 && (
         <div style={{ marginTop: "1rem" }}>
-          <div className="sub" style={{ marginBottom: ".4rem" }}>Investors without an investment</div>
+          <div className="sub" style={{ marginBottom: ".4rem" }}>যাদের এখন কোনো বিনিয়োগ নেই</div>
           <div style={{ display: "flex", gap: ".4rem", flexWrap: "wrap" }}>
             {withoutInv.map((v) => <Link key={v.id} href={`/investors/${v.id}`} className="chip">{v.name}</Link>)}
           </div>
         </div>
       )}
 
-      <div className="sub" style={{ fontSize: ".78rem", marginTop: "1rem" }}>
-        Profit earned = fixed-% investors: their % of the business&apos;s net profit (Profit &amp; Loss, FIFO) from the start of their term to today. Scheme investors: the scheme&apos;s pool % of net profit, split by each one&apos;s taka × days. Use “Share Profit” to pay it or add it to their principal.
-        Money received and paid here is counted in the chosen account&apos;s balance; investor money is capital, not income or expense, so it does not change net profit.
+      <div className="sub" style={{ fontSize: ".78rem", marginTop: "1rem", lineHeight: 1.6 }}>
+        লাভ হয়েছে = ব্যবসার নেট লাভ × investor-এর %, মেয়াদের শুরু থেকে আজ পর্যন্ত। Scheme হলে পুরো পুল ভাগ হয় প্রত্যেকের টাকা × দিন অনুপাতে।
+        Investor-এর টাকা ব্যবসার মূলধন, আয় বা খরচ নয়। তাই এতে নেট লাভ বদলায় না।
       </div>
 
       {modal === "investor" && <InvestorForm onClose={() => { setModal(backTo); setBackTo(null); }} onSaved={() => { const b = backTo; setBackTo(null); router.refresh(); if (b) setModal(b); else done("Investor added"); }} />}

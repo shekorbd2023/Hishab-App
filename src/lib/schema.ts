@@ -114,7 +114,7 @@ CREATE TABLE IF NOT EXISTS investment_moves (
   id TEXT PRIMARY KEY,
   business_id TEXT NOT NULL REFERENCES businesses(id) ON DELETE CASCADE,
   investment_id TEXT NOT NULL REFERENCES investments(id) ON DELETE CASCADE,
-  kind TEXT NOT NULL,                   -- capital_in | rollover_in | profit_paid | profit_reinvested | principal_return | rollover_out
+  kind TEXT NOT NULL,                   -- capital_in | rollover_in | profit_paid | profit_reinvested | principal_return | rollover_out | withdrawal
   amount REAL NOT NULL,
   date TEXT NOT NULL,
   account_id TEXT,

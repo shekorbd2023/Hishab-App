@@ -43,7 +43,11 @@ sales/purchase, POS, accounts, expenses, reports). Bilingual EN/BN, BDT (`Tk.`).
     mudaraba 50-50): pool_pct × net profit of the scheme window, split by capital × days (`capitalDays()`
     from the moves — top-ups / new cash earn from their own date). Due = earned − paid − reinvested; loss → 0.
     Rollover may add new cash on its own date (`extraDate`); `add_capital` tops up a running term.
-    Cash moves (`investment_moves.account_id` set: capital_in +, profit_paid −, principal_return −) count in
+    Withdrawal (v0.9, op `withdraw`, move kind `withdrawal`): part of the money taken out of a running term; capital
+    drops the day after; fixed %: investments.share_pct becomes the new % and the move keeps the OLD % in share_pct, so
+    shareOf() splits the window at each withdrawal (earlier days at the old %). Deleting it restores the old % (latest only).
+    Investor screens are plain Bangla: term card = 3 numbers + টাকা যোগ / টাকা তুলুন / লাভ দিন / মেয়াদ শেষ করুন.
+    Cash moves (`investment_moves.account_id` set: capital_in +, profit_paid −, principal_return −, withdrawal −) count in
     account balances/ledgers; rollovers & reinvested profit are book-only. Investor money is capital, never P&L.
 - All documents (sales invoice, purchase bill, quotation, sales/purchase return) share
   the `documents` + `doc_items` tables, keyed by `kind`.

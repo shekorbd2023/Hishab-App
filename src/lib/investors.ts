@@ -12,6 +12,9 @@
 //  already paid or reinvested. Principal = money in (+ reinvested profit) − money paid back.
 //  At the end of a term the owner pays the principal back, or rolls it into a new term (with or
 //  without the due profit), optionally adding fresh money — on the rollover day or a later date.
+//  Part of the money can be taken out during a term ("withdrawal", e.g. last term's profit that was
+//  rolled in): capital drops the day after, and for a fixed-% term the % drops from that day too
+//  (the move keeps the % that applied before it, so earlier days still earn at the old %).
 //  Cash really moving goes through an account (investment_moves.account_id) and counts in that
 //  account's balance; rollovers and reinvested profit are book entries only.
 import { all, get, run, tx, par } from "./db";
@@ -34,7 +37,7 @@ export type InvSummary = Investment & {
   /** % of net profit this investment is earning now (fixed %, or its current slice of the scheme pool). */
   effPct: number; scheme: string | null; poolPct: number | null;
   /** How the term ended: money paid back and/or carried into the next term. */
-  paidBack: number; rolledOut: number;
+  paidBack: number; rolledOut: number; withdrawn: number;
   daysLeft: number; matured: boolean; phase: "active" | "matured" | "closed" | "rolled";
 };
 export type ShareRow = { from: string; to: string; netProfit: number; share: number; pct: number; capitalDays?: number; poolCapitalDays?: number };
@@ -66,7 +69,7 @@ export async function netProfit(bid: string, from: string, to: string, memo?: Ma
 }
 
 /* ----------------------------- Capital × days ----------------------------- */
-const CAP_SIGN: Record<string, number> = { capital_in: 1, rollover_in: 1, profit_reinvested: 1, principal_return: -1, rollover_out: -1 };
+const CAP_SIGN: Record<string, number> = { capital_in: 1, rollover_in: 1, profit_reinvested: 1, principal_return: -1, rollover_out: -1, withdrawal: -1 };
 
 /** Taka-days of capital an investment had working in [a, b] (both inclusive), from its moves. */
 export function capitalDays(inv: Pick<Investment, "start_date" | "end_date">, moves: Move[], a: string, b: string): number {
@@ -94,8 +97,25 @@ export async function shareOf(bid: string, inv: Investment, from: string, to: st
   if (!sc) {
     const f = max(from, inv.start_date), t = min(to, inv.end_date);
     if (f > t) return { from: f, to: t, netProfit: 0, share: 0, pct: inv.share_pct };
-    const np = await netProfit(bid, f, t, c.memo);
-    return { from: f, to: t, netProfit: r2(np), share: np > 0 ? r2((np * inv.share_pct) / 100) : 0, pct: inv.share_pct };
+    // withdrawals lower the % from the day after; each keeps the % that applied before it
+    const wd = (c.movesBy.get(inv.id) || []).filter((m) => m.kind === "withdrawal" && m.share_pct !== null).sort((p, q) => (p.date < q.date ? -1 : 1));
+    const segs: { a: string; b: string; pct: number }[] = [];
+    let cur = f;
+    for (let k = 0; k <= wd.length; k++) {
+      const end = k < wd.length ? min(wd[k].date, t) : t;
+      const pct = k < wd.length ? Number(wd[k].share_pct) : inv.share_pct;
+      if (cur <= end) { segs.push({ a: cur, b: end, pct }); cur = addDays(end, 1); }
+      if (cur > t) break;
+    }
+    if (segs.length <= 1) {
+      const pct = segs[0]?.pct ?? inv.share_pct;
+      const np = await netProfit(bid, f, t, c.memo);
+      return { from: f, to: t, netProfit: r2(np), share: np > 0 ? r2((np * pct) / 100) : 0, pct };
+    }
+    // a loss in the whole window still gives 0; otherwise each slice earns at its own %
+    const [npAll, ...parts] = await Promise.all([netProfit(bid, f, t, c.memo), ...segs.map((s) => netProfit(bid, s.a, s.b, c.memo))]);
+    const share = npAll > 0 ? Math.max(0, segs.reduce((acc, s, k) => acc + (parts[k] * s.pct) / 100, 0)) : 0;
+    return { from: f, to: t, netProfit: r2(npAll), share: r2(Math.min(share, npAll)), pct: npAll > 0 ? Math.round((share / npAll) * 1e6) / 1e4 : inv.share_pct };
   }
   // pooled: net profit of the whole scheme window, split by capital × days of every investment in it
   const wf = max(from, sc.start_date), wt = min(to, sc.end_date);
@@ -149,9 +169,9 @@ export async function loadInvestments(bid: string, investorId?: string): Promise
       effPct = (await shareOf(bid, i, sc.start_date, min(sc.end_date, i.closed_at || i.end_date), ctx)).pct;
     }
     const matured = today > i.end_date;
-    const capIn = sum("capital_in"), rolledIn = sum("rollover_in"), paidBack = sum("principal_return"), rolledOut = sum("rollover_out");
+    const capIn = sum("capital_in"), rolledIn = sum("rollover_in"), paidBack = sum("principal_return"), rolledOut = sum("rollover_out"), withdrawn = sum("withdrawal");
     out.push({
-      ...i, principal: r2(capIn + rolledIn + profitReinvested), cashIn: capIn, profitPaid, profitReinvested,
+      ...i, principal: r2(capIn + rolledIn + profitReinvested - withdrawn), withdrawn, cashIn: capIn, profitPaid, profitReinvested,
       earned: r2(earned), due: r2(Math.max(0, earned - profitPaid - profitReinvested)), effPct, scheme: sc?.name ?? null, poolPct: sc?.pool_pct ?? null,
       paidBack, rolledOut, daysLeft: dayDiff(today, i.end_date), matured,
       phase: i.status === "closed" ? "closed" : i.status === "rolled" ? "rolled" : matured ? "matured" : "active",
@@ -162,7 +182,7 @@ export async function loadInvestments(bid: string, investorId?: string): Promise
     const m = live.filter((i) => i.scheme_id === s.id);
     const capital = m.reduce((a, i) => {
       const mv = ctx.movesBy.get(i.id) || [];
-      return a + mv.filter((x) => CAP_SIGN[x.kind] > 0).reduce((b, x) => b + x.amount, 0);
+      return a + mv.reduce((b, x) => b + (CAP_SIGN[x.kind] || 0) * x.amount, 0);
     }, 0);
     return { ...s, capital: r2(capital), members: m.length };
   });
@@ -205,6 +225,21 @@ export async function recordProfit(bid: string, a: { investmentId: string; amoun
   }, by);
 }
 
+/**
+ * Take part of the money out of a running term (e.g. last term's profit that was rolled in).
+ * Capital drops from the day after `date`. Fixed %: the term's % becomes `newPct` from then on; the
+ * move remembers the old % so the days before still earn at it.
+ */
+export async function withdraw(bid: string, inv: InvSummary, a: { amount: number; date: string; accountId: string | null; newPct: number | null; note?: string | null }, by?: string) {
+  return tx(async () => {
+    await move(bid, {
+      investment_id: inv.id, kind: "withdrawal", amount: a.amount, date: a.date, account_id: a.accountId,
+      share_pct: inv.scheme_id ? null : inv.share_pct, note: a.note || "Money taken out",
+    }, by);
+    if (!inv.scheme_id && a.newPct !== null) await run("UPDATE investments SET share_pct=? WHERE id=? AND business_id=?", [a.newPct, inv.id, bid]);
+  });
+}
+
 export async function closeInvestment(bid: string, inv: InvSummary, a: { date: string; accountId: string | null; note?: string | null }, by?: string) {
   return tx(async () => {
     await move(bid, { investment_id: inv.id, kind: "principal_return", amount: inv.principal, date: a.date, account_id: a.accountId, note: a.note || "Principal paid back" }, by);
@@ -242,8 +277,8 @@ export async function rollOver(bid: string, inv: InvSummary, a: {
 
 export const MOVE_LABEL: Record<string, string> = {
   capital_in: "Investment received", rollover_in: "Rolled over in", profit_paid: "Profit paid", profit_reinvested: "Profit reinvested",
-  principal_return: "Principal returned", rollover_out: "Rolled over out",
+  principal_return: "Principal returned", rollover_out: "Rolled over out", withdrawal: "Money taken out",
 };
 /** Cash effect on the business account (+ in, − out); 0 for book-only moves. */
 export const moveDelta = (m: { kind: string; amount: number; account_id: string | null }) =>
-  !m.account_id ? 0 : m.kind === "capital_in" ? m.amount : m.kind === "profit_paid" || m.kind === "principal_return" ? -m.amount : 0;
+  !m.account_id ? 0 : m.kind === "capital_in" ? m.amount : m.kind === "profit_paid" || m.kind === "principal_return" || m.kind === "withdrawal" ? -m.amount : 0;
