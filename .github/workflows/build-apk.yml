@@ -29,13 +29,29 @@ jobs:
         run: |
           # Same signing key for every build (native/hishab-release.keystore), so a new APK installs over the
           # old one. Before this, each build got a fresh random key and Android refused: "package conflicts".
-          mkdir -p ~/.android && cp native/hishab-release.keystore ~/.android/debug.keystore
+          # (Copying it to ~/.android/debug.keystore is not enough: the runner's Gradle uses another folder.)
+          cat >> android/app/build.gradle <<'GRADLE'
+
+          android {
+              signingConfigs {
+                  debug {
+                      storeFile file("${rootDir}/../native/hishab-release.keystore")
+                      storePassword "android"
+                      keyAlias "androiddebugkey"
+                      keyPassword "android"
+                  }
+              }
+          }
+          GRADLE
           # Higher version number on every build, so Android treats it as an update.
           sed -i -E "s/versionCode [0-9]+/versionCode ${{ github.run_number }}/; s/versionName \"[^\"]*\"/versionName \"4.${{ github.run_number }}\"/" android/app/build.gradle
           grep -E "versionCode|versionName" android/app/build.gradle
           cd android
           chmod +x gradlew
           ./gradlew assembleDebug
+          # Fail the build if the APK is not signed with our key
+          $ANDROID_HOME/build-tools/$(ls $ANDROID_HOME/build-tools | sort -V | tail -1)/apksigner verify --print-certs app/build/outputs/apk/debug/app-debug.apk | tee /tmp/cert.txt
+          grep -q "CN=Hishab" /tmp/cert.txt
       - name: Rename
         run: cp android/app/build/outputs/apk/debug/app-debug.apk Hishab.apk
       - name: Publish release
